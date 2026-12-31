@@ -24,12 +24,12 @@ impl Layout {
         Self { root, id }
     }
 
-    pub(crate) fn binary(&self, name: &str) -> PathBuf {
-        self.root.join("bin").join(name)
-    }
-
     pub(crate) fn asset(&self, name: &str) -> PathBuf {
         self.root.join("assets").join(name)
+    }
+
+    pub(crate) fn id(&self) -> &str {
+        &self.id
     }
 
     pub(crate) fn root_of_sandboxes(&self) -> PathBuf {
@@ -48,7 +48,7 @@ impl Layout {
         self.root.join("jail")
     }
 
-    pub(crate) fn machine_id(&self, role: Role) -> String {
+    fn machine_id(&self, role: Role) -> String {
         let suffix = match role {
             Role::Sandbox => "run",
             Role::Export => "export",
@@ -57,17 +57,15 @@ impl Layout {
     }
 
     pub(crate) fn jail(&self, role: Role) -> PathBuf {
-        self.jail_base()
-            .join("firecracker")
-            .join(self.machine_id(role))
+        self.jail_base().join(self.machine_id(role))
     }
 
-    pub(crate) fn chroot(&self, role: Role) -> PathBuf {
-        self.jail(role).join("root")
+    pub(crate) fn empty_root(&self, role: Role) -> PathBuf {
+        self.jail(role).join("empty")
     }
 
     pub(crate) fn socket(&self, role: Role) -> PathBuf {
-        self.chroot(role).join("v.sock")
+        self.jail(role).join("v.sock")
     }
 
     pub(crate) fn jail_user(&self) -> u32 {

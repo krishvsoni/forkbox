@@ -1,4 +1,5 @@
 mod bridge;
+mod jail;
 mod layout;
 mod machine;
 mod supervise;
@@ -15,7 +16,7 @@ use machine::Shape;
 #[command(
     name = "forkbox-vmm",
     version,
-    about = "Owns the Firecracker machines of one sandbox"
+    about = "Owns the virtual machines of one sandbox"
 )]
 struct Cli {
     #[arg(long)]
@@ -39,6 +40,12 @@ enum Command {
         #[command(flatten)]
         shape: Shape,
     },
+    #[command(hide = true)]
+    Machine {
+        role: Role,
+        #[command(flatten)]
+        shape: Shape,
+    },
     Connect {
         role: Role,
         port: u32,
@@ -46,24 +53,15 @@ enum Command {
     Destroy,
 }
 
+pub(crate) const MACHINE: &str = "machine";
+
 pub(crate) fn main() -> ExitCode {
     let cli = Cli::parse();
     let layout = Layout::new(cli.root, cli.id);
-    let runtime = match tokio::runtime::Runtime::new() {
-        Ok(runtime) => runtime,
-        Err(error) => {
-            eprintln!("{error}");
-            return ExitCode::FAILURE;
-        }
+    let result = match &cli.command {
+        Command::Machine { role, shape } => machine::become_machine(&layout, *role, shape),
+        command => supervised(&layout, command),
     };
-    let result = runtime.block_on(async {
-        match cli.command {
-            Command::Run { role, shape } => supervise::run(&layout, role, &shape).await,
-            Command::Connect { role, port } => bridge::stdio(&layout.socket(role), port).await,
-            Command::Destroy => supervise::destroy(&layout).await,
-        }
-    });
-    runtime.shutdown_background();
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -71,4 +69,18 @@ pub(crate) fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn supervised(layout: &Layout, command: &Command) -> anyhow::Result<()> {
+    let runtime = tokio::runtime::Runtime::new()?;
+    let result = runtime.block_on(async {
+        match command {
+            Command::Run { role, shape } => supervise::run(layout, *role, shape).await,
+            Command::Connect { role, port } => bridge::stdio(&layout.socket(*role), *port).await,
+            Command::Destroy => supervise::destroy(layout).await,
+            Command::Machine { .. } => Ok(()),
+        }
+    });
+    runtime.shutdown_background();
+    result
 }

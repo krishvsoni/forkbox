@@ -1,29 +1,29 @@
 use std::fs::{self, File, Permissions};
-use std::os::unix::fs::{PermissionsExt, chown};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixListener;
 use std::process::Stdio;
 
 use anyhow::{Context, bail};
 use clap::Args;
+use forkbox_hypervisor::{Disk, Machine, MachineConfig, close_inherited};
 use forkbox_protocol::microvm::{
     EXPORT_MODE, MEMORY_VARIABLE, MODE_VARIABLE, OPEN_FILES_VARIABLE, PIDS_VARIABLE, SANDBOX_MODE,
     TMP_VARIABLE,
 };
-use serde_json::{Value, json};
 use tokio::process::{Child, Command};
 
-use super::Role;
 use super::layout::Layout;
+use super::{Role, jail};
 
 const KERNEL: &str = "vmlinux";
 const ROOTFS: &str = "rootfs.squashfs";
-const WORKSPACE: &str = "workspace.ext4";
 const GUEST_OWNER: &str = "10001:10001";
-const GUEST_CID: u32 = 3;
+const CONSOLE_VARIABLE: &str = "FORKBOX_CONSOLE";
 
 #[derive(Args)]
 pub(crate) struct Shape {
     #[arg(long)]
-    cpus: u32,
+    cpus: u8,
     #[arg(long)]
     memory_mib: u32,
     #[arg(long)]
@@ -40,41 +40,77 @@ pub(crate) struct Shape {
     pub(crate) lifetime_secs: u64,
 }
 
-pub(crate) async fn boot(layout: &Layout, role: Role, shape: &Shape) -> anyhow::Result<Child> {
+pub(crate) async fn prepare(layout: &Layout, role: Role, shape: &Shape) -> anyhow::Result<()> {
     if role == Role::Sandbox {
         format_workspace(layout, shape).await?;
     }
-    prepare_jail(layout, role, shape)?;
-    let user = layout.jail_user().to_string();
-    let console = std::env::var_os("FORKBOX_CONSOLE").is_some();
-    let output = || {
-        if console {
-            Stdio::from(std::io::stderr())
+    fs::create_dir_all(layout.jail_base())?;
+    fs::set_permissions(layout.jail_base(), Permissions::from_mode(0o700))?;
+    fs::create_dir(layout.jail(role)).context("machine already exists")?;
+    fs::create_dir(layout.empty_root(role))?;
+    Ok(())
+}
+
+pub(crate) fn spawn() -> anyhow::Result<Child> {
+    let arguments = std::env::args_os().skip(1).map(|argument| {
+        if argument == "run" {
+            super::MACHINE.into()
         } else {
-            Stdio::null()
+            argument
         }
-    };
-    Command::new(layout.binary("jailer"))
-        .args(["--id", &layout.machine_id(role)])
-        .arg("--exec-file")
-        .arg(layout.binary("firecracker"))
-        .args(["--uid", &user, "--gid", &user])
-        .arg("--chroot-base-dir")
-        .arg(layout.jail_base())
-        .args(["--resource-limit", "no-file=1024"])
-        .args(["--", "--no-api", "--config-file", "vm.json"])
-        .env_clear()
+    });
+    let mut command = Command::new(std::env::current_exe()?);
+    command.args(arguments).env_clear();
+    if let Some(value) = std::env::var_os(CONSOLE_VARIABLE) {
+        command.env(CONSOLE_VARIABLE, value);
+    }
+    command
         .stdin(Stdio::null())
-        .stdout(output())
-        .stderr(output())
+        .stdout(Stdio::null())
         .kill_on_drop(true)
         .spawn()
-        .context("cannot start the jailer")
+        .context("cannot start the machine")
+}
+
+pub(crate) fn become_machine(layout: &Layout, role: Role, shape: &Shape) -> anyhow::Result<()> {
+    close_inherited()?;
+    let console = std::env::var_os(CONSOLE_VARIABLE).is_some();
+    let open = |name: &str| {
+        let path = layout.asset(name);
+        File::open(&path).with_context(|| format!("cannot open {}", path.display()))
+    };
+    let read_only = role == Role::Export;
+    let workspace = File::options()
+        .read(true)
+        .write(!read_only)
+        .open(layout.workspace())
+        .context("cannot open the workspace disk")?;
+    let disk_size = workspace.metadata()?.len();
+    let channel = UnixListener::bind(layout.socket(role)).context("cannot open the channel")?;
+    let machine = Machine::build(MachineConfig {
+        cpus: shape.cpus,
+        memory_mib: shape.memory_mib,
+        kernel: open(KERNEL)?,
+        command_line: command_line(role, shape, console),
+        disks: vec![
+            Disk {
+                file: open(ROOTFS)?,
+                read_only: true,
+            },
+            Disk {
+                file: workspace,
+                read_only,
+            },
+        ],
+        channel,
+        console,
+    })?;
+    jail::enter(&layout.empty_root(role), layout.jail_user(), disk_size)?;
+    machine.run(jail::seal)
 }
 
 async fn format_workspace(layout: &Layout, shape: &Shape) -> anyhow::Result<()> {
-    let sandboxes = layout.root_of_sandboxes();
-    fs::create_dir_all(&sandboxes)?;
+    fs::create_dir_all(layout.root_of_sandboxes())?;
     fs::create_dir(layout.state()).context("sandbox already exists")?;
     fs::set_permissions(layout.state(), Permissions::from_mode(0o700))?;
     let disk = layout.workspace();
@@ -96,61 +132,20 @@ async fn format_workspace(layout: &Layout, shape: &Shape) -> anyhow::Result<()> 
     Ok(())
 }
 
-fn prepare_jail(layout: &Layout, role: Role, shape: &Shape) -> anyhow::Result<()> {
-    let chroot = layout.chroot(role);
-    fs::create_dir_all(&chroot)?;
-    for name in [KERNEL, ROOTFS] {
-        let asset = layout.asset(name);
-        fs::hard_link(&asset, chroot.join(name))
-            .with_context(|| format!("cannot link {}", asset.display()))?;
-    }
-    let user = layout.jail_user();
-    let disk = layout.workspace();
-    chown(&disk, Some(user), Some(user))?;
-    let mode = if role == Role::Sandbox { 0o600 } else { 0o400 };
-    fs::set_permissions(&disk, Permissions::from_mode(mode))?;
-    fs::hard_link(&disk, chroot.join(WORKSPACE))?;
-    let config = chroot.join("vm.json");
-    fs::write(&config, describe(role, shape).to_string())?;
-    fs::set_permissions(&config, Permissions::from_mode(0o444))?;
-    chown(&chroot, Some(user), Some(user))?;
-    Ok(())
-}
-
-fn describe(role: Role, shape: &Shape) -> Value {
+fn command_line(role: Role, shape: &Shape, console: bool) -> String {
     let mode = match role {
         Role::Sandbox => SANDBOX_MODE,
         Role::Export => EXPORT_MODE,
     };
-    let console = if std::env::var_os("FORKBOX_CONSOLE").is_some() {
+    let output = if console {
         "console=ttyS0"
     } else {
-        "8250.nr_uarts=0 quiet"
+        "console=ttynull 8250.nr_uarts=0 quiet"
     };
-    let boot_args = format!(
-        "{console} reboot=k panic=1 pci=off rootfstype=squashfs init=/usr/local/bin/forkbox-guest \
-         {MODE_VARIABLE}={mode} {PIDS_VARIABLE}={} {OPEN_FILES_VARIABLE}={} {MEMORY_VARIABLE}={} \
-         {TMP_VARIABLE}={}",
+    format!(
+        "{output} reboot=k panic=1 root=/dev/vda ro rootfstype=squashfs \
+         init=/usr/local/bin/forkbox-guest {MODE_VARIABLE}={mode} {PIDS_VARIABLE}={} \
+         {OPEN_FILES_VARIABLE}={} {MEMORY_VARIABLE}={} {TMP_VARIABLE}={}",
         shape.pids, shape.open_files, shape.memory_mib, shape.tmp_mib
-    );
-    json!({
-        "boot-source": { "kernel_image_path": KERNEL, "boot_args": boot_args },
-        "drives": [
-            {
-                "drive_id": "rootfs",
-                "path_on_host": ROOTFS,
-                "is_root_device": true,
-                "is_read_only": true
-            },
-            {
-                "drive_id": "workspace",
-                "path_on_host": WORKSPACE,
-                "is_root_device": false,
-                "is_read_only": role == Role::Export
-            }
-        ],
-        "machine-config": { "vcpu_count": shape.cpus, "mem_size_mib": shape.memory_mib },
-        "vsock": { "guest_cid": GUEST_CID, "uds_path": "v.sock" },
-        "entropy": {}
-    })
+    )
 }
