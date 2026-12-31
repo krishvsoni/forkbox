@@ -6,6 +6,7 @@ mod tests;
 mod transport;
 pub(crate) mod vsock;
 
+use std::os::fd::OwnedFd;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use vmm_sys_util::eventfd::EventFd;
@@ -31,6 +32,25 @@ pub(crate) trait Backend: Send {
     fn notified(&mut self, queues: &mut [Queue], memory: &GuestMemory) -> Result<bool, Error>;
 }
 
+pub(crate) trait Signal: Send {
+    fn raise(&self) -> Result<(), Error>;
+}
+
+impl Signal for EventFd {
+    fn raise(&self) -> Result<(), Error> {
+        Ok(self.write(1)?)
+    }
+}
+
+impl Signal for OwnedFd {
+    fn raise(&self) -> Result<(), Error> {
+        match rustix::io::write(self, &1u64.to_ne_bytes()) {
+            Ok(_) | Err(rustix::io::Errno::AGAIN) => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
+}
+
 pub(crate) struct Slot {
     transport: Mutex<Transport>,
     backend: Mutex<Box<dyn Backend>>,
@@ -39,7 +59,24 @@ pub(crate) struct Slot {
 impl Slot {
     pub(crate) fn new(backend: Box<dyn Backend>, line: EventFd) -> Self {
         Self {
-            transport: Mutex::new(Transport::new(backend.identity(), line)),
+            transport: Mutex::new(Transport::new(backend.identity(), vec![Box::new(line)])),
+            backend: Mutex::new(backend),
+        }
+    }
+
+    pub(crate) fn attached(
+        backend: Box<dyn Backend>,
+        queues: Vec<Queue>,
+        calls: Vec<OwnedFd>,
+    ) -> Self {
+        let lines = calls
+            .into_iter()
+            .map(|call| Box::new(call) as Box<dyn Signal>)
+            .collect();
+        let mut transport = Transport::new(backend.identity(), lines);
+        transport.run_with(queues);
+        Self {
+            transport: Mutex::new(transport),
             backend: Mutex::new(backend),
         }
     }

@@ -8,8 +8,9 @@ use rustix::io::Errno;
 use rustix::net::{SocketFlags, accept_with};
 
 use super::connection::Connection;
+use super::frontend::Frontend;
 use super::packet::{HEADER, HOST, Header, RESET};
-use super::{RECEIVE, TRANSMIT};
+use super::{GUEST_ADDRESS, RECEIVE, TRANSMIT};
 use crate::Error;
 use crate::memory::GuestMemory;
 use crate::virtio::{Queue, Slot};
@@ -20,9 +21,9 @@ const MAX_PAYLOAD: usize = 64 * 1024;
 const FIRST_PORT: u32 = 1 << 30;
 
 pub(crate) struct Service {
-    guest: u64,
     listener: UnixListener,
-    wake: Arc<OwnedFd>,
+    wakes: Vec<OwnedFd>,
+    frontend: Option<Frontend>,
     memory: Arc<GuestMemory>,
     slot: Arc<Slot>,
     connections: BTreeMap<u32, Connection>,
@@ -33,16 +34,15 @@ pub(crate) struct Service {
 
 impl Service {
     pub(crate) fn new(
-        guest: u64,
         listener: UnixListener,
-        wake: Arc<OwnedFd>,
+        wakes: Vec<OwnedFd>,
         memory: Arc<GuestMemory>,
         slot: Arc<Slot>,
     ) -> Self {
         Self {
-            guest,
             listener,
-            wake,
+            wakes,
+            frontend: None,
             memory,
             slot,
             connections: BTreeMap::new(),
@@ -54,17 +54,28 @@ impl Service {
 
     pub(crate) fn run(mut self) -> Result<(), Error> {
         let mut starved = false;
-        loop {
-            let ready = self.wait(starved)?;
+        while let Some(ready) = self.wait(starved)? {
             starved = self.turn(&ready)?;
         }
+        Ok(())
     }
 
-    fn wait(&self, starved: bool) -> Result<Vec<(u32, PollFlags)>, Error> {
-        let mut fds = vec![
-            PollFd::new(self.wake.as_ref(), PollFlags::IN),
-            PollFd::new(&self.listener, PollFlags::IN),
-        ];
+    pub(crate) fn following(mut self, frontend: Frontend) -> Self {
+        self.frontend = Some(frontend);
+        self
+    }
+
+    fn wait(&mut self, starved: bool) -> Result<Option<Vec<(u32, PollFlags)>>, Error> {
+        let mut fds = vec![PollFd::new(&self.listener, PollFlags::IN)];
+        fds.extend(
+            self.wakes
+                .iter()
+                .map(|wake| PollFd::new(wake, PollFlags::IN)),
+        );
+        if let Some(frontend) = &self.frontend {
+            fds.push(PollFd::new(frontend.stream(), PollFlags::IN));
+        }
+        let fixed = fds.len();
         let mut ports = Vec::new();
         for (port, connection) in &self.connections {
             let mut interest = PollFlags::empty();
@@ -80,18 +91,27 @@ impl Service {
             Ok(_) | Err(Errno::INTR) => {}
             Err(error) => return Err(error.into()),
         }
-        if !fds[0].revents().is_empty() {
-            rustix::io::read(&self.wake, &mut [0u8; 8])?;
+        for (wake, state) in self.wakes.iter().zip(&fds[1..]) {
+            if !state.revents().is_empty() {
+                rustix::io::read(wake, &mut [0u8; 8])?;
+            }
         }
         let mut ready: Vec<_> = ports
             .into_iter()
-            .zip(fds[2..].iter().map(PollFd::revents))
+            .zip(fds[fixed..].iter().map(PollFd::revents))
             .filter(|(_, events)| !events.is_empty())
             .collect();
-        if !fds[1].revents().is_empty() {
+        if !fds[0].revents().is_empty() {
             ready.push((0, PollFlags::IN));
         }
-        Ok(ready)
+        let called = self.frontend.is_some() && !fds[fixed - 1].revents().is_empty();
+        drop(fds);
+        if let (true, Some(frontend)) = (called, &mut self.frontend)
+            && !frontend.handle()?
+        {
+            return Ok(None);
+        }
+        Ok(Some(ready))
     }
 
     fn turn(&mut self, ready: &[(u32, PollFlags)]) -> Result<bool, Error> {
@@ -187,7 +207,7 @@ impl Service {
         if header.length as usize != payload.len() {
             return Err(Error::Protocol("vsock length does not match"));
         }
-        if header.source != self.guest || header.target != HOST {
+        if header.source != GUEST_ADDRESS || header.target != HOST {
             return Ok(None);
         }
         Ok(match self.connections.get_mut(&header.target_port) {
@@ -245,7 +265,7 @@ impl Service {
     fn address(&self, header: Header) -> Header {
         Header {
             source: HOST,
-            target: self.guest,
+            target: GUEST_ADDRESS,
             ..header
         }
     }

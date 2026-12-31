@@ -24,7 +24,6 @@ const IDENTITY_MAP: u64 = 0xfffb_c000;
 const TASK_STATE: usize = 0xfffb_d000;
 const SERIAL_LINE: u32 = 4;
 const FIRST_DEVICE_LINE: u32 = 5;
-const GUEST_ADDRESS: u64 = 3;
 
 pub struct Disk {
     pub file: File,
@@ -68,7 +67,7 @@ impl Machine {
             backends.push(Box::new(Block::new(disk.file, disk.read_only)?));
         }
         backends.push(Box::new(Entropy));
-        backends.push(Box::new(Vsock::new(GUEST_ADDRESS, Arc::clone(&wake))));
+        backends.push(Box::new(Vsock::new(Arc::clone(&wake))));
 
         let mut command_line = config.command_line;
         let mut slots = Vec::new();
@@ -83,9 +82,8 @@ impl Machine {
             .map(Arc::clone)
             .ok_or(Error::Shape("no devices"))?;
         let service = Service::new(
-            GUEST_ADDRESS,
             config.channel,
-            wake,
+            vec![wake.try_clone()?],
             Arc::clone(&memory),
             channel,
         );

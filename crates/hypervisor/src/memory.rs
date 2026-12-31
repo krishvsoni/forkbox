@@ -1,18 +1,20 @@
 #![allow(unsafe_code)]
 
 use std::ffi::c_void;
+use std::os::fd::OwnedFd;
 use std::ptr;
 use std::sync::atomic::{AtomicU16, Ordering};
 
 use kvm_bindings::kvm_userspace_memory_region;
 use kvm_ioctls::VmFd;
-use rustix::mm::{Advice, MapFlags, ProtFlags, madvise, mmap_anonymous, munmap};
+use rustix::mm::{Advice, MapFlags, ProtFlags, madvise, mmap, mmap_anonymous, munmap};
 
 use crate::Error;
 
 pub(crate) struct GuestMemory {
     base: *mut u8,
     size: usize,
+    start: u64,
 }
 
 unsafe impl Send for GuestMemory {}
@@ -26,9 +28,34 @@ impl GuestMemory {
         let memory = Self {
             base: base.cast(),
             size,
+            start: 0,
         };
         unsafe { madvise(base, size, Advice::LinuxDontDump)? };
         Ok(memory)
+    }
+
+    pub(crate) fn mapped(
+        file: &OwnedFd,
+        start: u64,
+        size: usize,
+        offset: u64,
+    ) -> Result<Self, Error> {
+        let access = ProtFlags::READ | ProtFlags::WRITE;
+        let base = unsafe {
+            mmap(
+                ptr::null_mut(),
+                size,
+                access,
+                MapFlags::SHARED,
+                file,
+                offset,
+            )?
+        };
+        Ok(Self {
+            base: base.cast(),
+            size,
+            start,
+        })
     }
 
     pub(crate) fn attach(&self, vm: &VmFd) -> Result<(), Error> {
@@ -87,7 +114,10 @@ impl GuestMemory {
     }
 
     fn locate(&self, address: u64, length: usize) -> Result<*mut u8, Error> {
-        let start = usize::try_from(address).map_err(|_| Error::OutOfRange)?;
+        let start = address
+            .checked_sub(self.start)
+            .and_then(|start| usize::try_from(start).ok())
+            .ok_or(Error::OutOfRange)?;
         match start.checked_add(length) {
             Some(end) if end <= self.size => Ok(unsafe { self.base.add(start) }),
             _ => Err(Error::OutOfRange),
