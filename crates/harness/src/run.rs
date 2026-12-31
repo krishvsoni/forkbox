@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use forkbox_artifact::ArtifactGate;
+use forkbox_artifact::{ArtifactGate, Deliverable};
 use forkbox_control::{ControlDaemon, RpcError};
 use forkbox_core::event::{HostEvent, Stage};
 use forkbox_core::identity::{RunId, RunIdentity, TenantId};
@@ -70,7 +70,7 @@ pub struct Backends<'a> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
-    Delivered { patch: PathBuf, files: Vec<String> },
+    Delivered { result: PathBuf, files: Vec<String> },
     Unchanged,
     Missing,
     Rejected { reason: String },
@@ -140,7 +140,10 @@ pub async fn execute(
 
     let mut session = Session {
         plan,
-        gate: PolicyGate::new(plan.config.commands.clone(), plan.skills.loadable()),
+        gate: PolicyGate::new(
+            plan.workflow.command_policy(&plan.config.commands),
+            plan.skills.loadable(),
+        ),
         scanner,
         telemetry: telemetry.clone(),
         guest_log,
@@ -180,7 +183,13 @@ pub async fn execute(
         },
     })?;
     let outcome = driven?;
-    let verdict = judge(exported, &artifacts, &directory, &telemetry)?;
+    let verdict = judge(
+        exported,
+        &artifacts,
+        &plan.workflow.deliver,
+        &directory,
+        &telemetry,
+    )?;
     telemetry.record(HostEvent::RunFinished);
     Ok(RunReport {
         run: identity.run,
@@ -225,6 +234,9 @@ impl Session<'_> {
             link,
         };
         let workflow = &self.plan.workflow;
+        if workflow.offline {
+            agent.seal().await;
+        }
         enter(&telemetry, Stage::Prepare);
         agent.workflow(&workflow.prepare).await?;
         enter(&telemetry, Stage::Agent);
@@ -318,6 +330,7 @@ async fn connect(
 fn judge(
     exported: Exported,
     artifacts: &ArtifactGate,
+    kind: &Deliverable,
     directory: &std::path::Path,
     telemetry: &Telemetry,
 ) -> Result<Verdict, RunError> {
@@ -332,7 +345,7 @@ fn judge(
         Exported::Missing => return Ok(Verdict::Missing),
         Exported::Refused(reason) => return reject(reason),
     };
-    let reviewed = match artifacts.review(artifact) {
+    let reviewed = match artifacts.review(artifact, kind) {
         Ok(reviewed) => reviewed,
         Err(rejection) => return reject(rejection.to_string()),
     };
@@ -340,14 +353,14 @@ fn judge(
     if reviewed.files.is_empty() {
         return Ok(Verdict::Unchanged);
     }
-    let patch = directory.join("patch.untrusted.diff");
-    std::fs::write(&patch, &content).map_err(|error| RunError::Host(error.to_string()))?;
+    let result = directory.join(kind.file_name());
+    std::fs::write(&result, &content).map_err(|error| RunError::Host(error.to_string()))?;
     telemetry.record(HostEvent::ArtifactDelivered {
         bytes: content.len(),
         files: reviewed.files.clone(),
     });
     Ok(Verdict::Delivered {
-        patch,
+        result,
         files: reviewed.files,
     })
 }

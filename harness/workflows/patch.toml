@@ -1,5 +1,6 @@
 name = "patch"
 artifact = "out/patch.diff"
+skills = ["dependencies", "error-handling", "regression-test", "repair", "security-fix", "triage", "verify"]
 brief = """
 You repair one repository inside a disposable sandbox and hand back one patch. A person reviews the patch before it is applied, so it must be small, explained and honest about what was tested.
 

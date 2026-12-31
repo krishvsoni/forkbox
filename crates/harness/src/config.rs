@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use forkbox_artifact::ArtifactPolicy;
+use forkbox_artifact::{ArtifactPolicy, Deliverable};
 use forkbox_egress::EgressPolicy;
-use forkbox_policy::{CommandPolicy, CommandProposal};
+use forkbox_policy::{CommandPolicy, CommandProposal, CommandRule};
 use forkbox_sandbox::{LocalSettings, ResourceLimits};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -57,9 +57,19 @@ pub struct SourcePolicy {
 pub struct Workflow {
     pub name: String,
     pub brief: String,
+    pub skills: Vec<String>,
     pub artifact: String,
+    #[serde(default)]
+    pub deliver: Deliverable,
+    #[serde(default)]
+    pub offline: bool,
+    #[serde(default)]
+    pub commands: Option<Vec<CommandRule>>,
+    #[serde(default)]
     pub prepare: Vec<CommandProposal>,
+    #[serde(default)]
     pub verify: Vec<CommandProposal>,
+    #[serde(default)]
     pub collect: Vec<CommandProposal>,
 }
 
@@ -70,6 +80,13 @@ impl Config {
 }
 
 impl Workflow {
+    pub fn command_policy(&self, shared: &CommandPolicy) -> CommandPolicy {
+        CommandPolicy {
+            rules: self.commands.clone().unwrap_or(shared.rules.clone()),
+            ..shared.clone()
+        }
+    }
+
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
         load(path)
     }

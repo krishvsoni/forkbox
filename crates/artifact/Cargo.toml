@@ -11,5 +11,9 @@ workspace = true
 [dependencies]
 forkbox-core.workspace = true
 globset.workspace = true
+regex.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+toml.workspace = true

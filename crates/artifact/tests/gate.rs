@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
-use forkbox_artifact::{ArtifactGate, ArtifactPolicy, DiffError, Rejection};
+use forkbox_artifact::{ArtifactGate, ArtifactPolicy, Deliverable, DiffError, Rejection};
 use forkbox_core::secrets::SecretScanner;
 use forkbox_core::trust::Untrusted;
 
@@ -15,8 +15,11 @@ fn review(patch: &str) -> Result<Vec<String>, Rejection> {
         ],
     };
     let gate = ArtifactGate::new(policy, SecretScanner::new().unwrap()).unwrap();
-    gate.review(Untrusted::new(patch.as_bytes().to_vec()))
-        .map(|reviewed| reviewed.files)
+    gate.review(
+        Untrusted::new(patch.as_bytes().to_vec()),
+        &Deliverable::Patch,
+    )
+    .map(|reviewed| reviewed.files)
 }
 
 fn edit(path: &str, added: &str) -> String {

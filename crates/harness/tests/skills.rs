@@ -13,6 +13,23 @@ fn library() -> SkillLibrary {
     SkillLibrary::load(&harness_root().join("skills")).unwrap()
 }
 
+fn workflows() -> Vec<Workflow> {
+    std::fs::read_dir(harness_root().join("workflows"))
+        .unwrap()
+        .map(|entry| Workflow::load(&entry.unwrap().path()).unwrap())
+        .collect()
+}
+
+fn uses() -> Vec<(Workflow, String)> {
+    workflows()
+        .into_iter()
+        .flat_map(|workflow| {
+            let skills = workflow.skills.clone();
+            skills.into_iter().map(move |name| (workflow.clone(), name))
+        })
+        .collect()
+}
+
 fn commands(text: &str) -> Vec<(Vec<Phase>, CommandProposal)> {
     let mut phases: Option<Vec<Phase>> = None;
     let mut found = Vec::new();
@@ -43,9 +60,10 @@ fn commands(text: &str) -> Vec<(Vec<Phase>, CommandProposal)> {
 #[test]
 fn every_command_in_a_skill_passes_the_shipped_policy() {
     let config = Config::load(&harness_root().join("policies/default.toml")).unwrap();
-    let library = library();
-    let gate = PolicyGate::new(config.commands, library.loadable());
-    for name in library.names() {
+    for (workflow, name) in uses() {
+        let library = library();
+        let policy = workflow.command_policy(&config.commands);
+        let gate = PolicyGate::new(policy, library.loadable());
         let commands = commands(library.instructions(&name).unwrap());
         assert!(!commands.is_empty(), "{name} shows no commands");
         for (phases, command) in commands {
@@ -73,23 +91,33 @@ fn skills_stay_short_and_say_when_to_use_them() {
 }
 
 #[test]
-fn the_brief_introduces_every_skill_and_no_skill_links_to_a_missing_one() {
-    let library = library();
-    let workflow = Workflow::load(&harness_root().join("workflows/patch.toml")).unwrap();
-    for name in library.names() {
+fn every_skill_is_used_and_introduced_by_its_brief() {
+    let mut unused = library().names();
+    for (workflow, name) in uses() {
         assert!(
             workflow.brief.contains(&name),
-            "the brief never mentions {name}"
+            "{} never mentions {name}",
+            workflow.name
         );
+        let library = library().only(&workflow.skills).unwrap();
         let text = library.instructions(&name).unwrap();
-        for before in text.split("` skill").filter(|part| part.len() < text.len()) {
+        for (before, _) in text
+            .match_indices("` skill")
+            .map(|(at, _)| text.split_at(at))
+        {
             let linked = before.rsplit('`').next().unwrap();
-            let complete = text.contains(&format!("`{linked}` skill"));
-            assert!(
-                !complete || library.names().contains(linked),
-                "{name} links to {linked}"
-            );
+            assert!(library.names().contains(linked), "{name} links to {linked}");
         }
+        unused.remove(&name);
+    }
+    assert!(unused.is_empty(), "no workflow uses {unused:?}");
+}
+
+#[test]
+fn offline_workflows_need_no_install_phase() {
+    for workflow in workflows().into_iter().filter(|workflow| workflow.offline) {
+        let rules = workflow.commands.unwrap();
+        assert!(rules.iter().all(|rule| rule.phases == [Phase::Test]));
     }
 }
 
