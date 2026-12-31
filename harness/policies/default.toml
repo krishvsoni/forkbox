@@ -1,0 +1,95 @@
+[isolation.firecracker]
+root = "/run/forkbox"
+linux_launcher = ["sudo", "-n"]
+windows_launcher = ["wsl.exe", "-d", "Ubuntu", "-u", "root", "--exec"]
+
+[resources]
+cpus = 2
+memory_mib = 2048
+pids = 256
+open_files = 1024
+workspace_mib = 512
+workspace_inodes = 10000
+tmp_mib = 64
+lifetime_secs = 1800
+
+[agent]
+max_turns = 40
+deadline_secs = 1500
+
+[source]
+max_bytes = 67108864
+exclude = [
+    "**/.git",
+    "**/.env",
+    "**/.env.*",
+    "**/.npmrc",
+    "**/.netrc",
+    "**/.ssh",
+    "**/.aws",
+    "**/*.pem",
+    "**/*.key",
+    "**/node_modules",
+    "**/target",
+]
+
+[commands]
+timeout_secs = 60
+output_limit_bytes = 32768
+max_args = 64
+max_arg_bytes = 16384
+max_stdin_bytes = 262144
+
+[[commands.rules]]
+program = "npm"
+phases = ["install"]
+subcommands = ["ci", "install"]
+
+[[commands.rules]]
+program = "npm"
+phases = ["test"]
+subcommands = ["test"]
+
+[[commands.rules]]
+program = "node"
+phases = ["install", "test"]
+
+[[commands.rules]]
+program = "git"
+phases = ["install", "test"]
+subcommands = ["add", "apply", "commit", "config", "diff", "init", "log", "show", "status", "tag"]
+
+[[commands.rules]]
+program = "cat"
+phases = ["install", "test"]
+
+[[commands.rules]]
+program = "ls"
+phases = ["install", "test"]
+
+[[commands.rules]]
+program = "grep"
+phases = ["install", "test"]
+
+[artifact]
+max_bytes = 1048576
+max_files = 50
+protected = [
+    ".github/**",
+    ".gitlab-ci.yml",
+    ".circleci/**",
+    "azure-pipelines.yml",
+    "**/Jenkinsfile",
+    "**/.husky/**",
+    "**/.git*",
+    "**/.npmrc",
+    "**/package.json",
+    "**/Makefile",
+    "**/Dockerfile*",
+    "**/build.rs",
+]
+
+[[egress.routes]]
+host = "registry.npmjs.org"
+methods = ["GET"]
+path_prefix = "/"
