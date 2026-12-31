@@ -1,0 +1,83 @@
+# Set up the microVM
+
+You need Linux with KVM, or Windows with an Ubuntu WSL2 distribution. Check that `/dev/kvm` exists there. Install `squashfs-tools` and `e2fsprogs` in it.
+
+## 1. Build
+
+The host program can be built anywhere. The two Linux programs need the musl target:
+
+```sh
+rustup target add x86_64-unknown-linux-musl
+cargo build --release -p forkbox-cli
+CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
+  cargo build --release -p forkbox-guest -p forkbox-vmm --target x86_64-unknown-linux-musl --target-dir target/guest
+```
+
+## 2. Download
+
+Get these three and check their published checksums:
+
+| File | Tested with |
+| --- | --- |
+| [Firecracker release](https://github.com/firecracker-microvm/firecracker/releases) | 1.19.0 |
+| [Alpine minirootfs](https://alpinelinux.org/downloads/) | 3.25.1 |
+| Kernel from [Firecracker's CI bucket](https://github.com/firecracker-microvm/firecracker/blob/main/docs/getting-started.md) | `vmlinux-6.1.155` |
+
+## 3. Install
+
+Run as root, on Linux or inside WSL:
+
+```sh
+bin=target/guest/x86_64-unknown-linux-musl/release
+sh guest/microvm/build.sh <alpine-minirootfs.tar.gz> <vmlinux> $bin/forkbox-guest target/assets
+sh guest/microvm/install.sh /run/forkbox target/assets <firecracker-dir> $bin/forkbox-vmm --memory
+```
+
+`--memory` keeps everything in RAM, so run `install.sh` again after a reboot or `wsl --shutdown`. For a server, install to a disk path without `--memory`, and set `root` under `[isolation.firecracker]` in `harness/policies/default.toml`. That path must allow device nodes.
+
+`forkbox-vmm` runs as root, through `sudo -n` on Linux and `wsl.exe -u root` on Windows. It starts Firecracker through its jailer, which drops to an unprivileged user in a chroot.
+
+## 4. Check
+
+```sh
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo test -p forkbox-cli --test sandbox -- --ignored
+```
+
+The last one starts a real microVM, runs the hostile example and asserts that each attack is blocked.
+
+## Configure
+
+| Folder | Holds |
+| --- | --- |
+| `harness/policies` | Limits, command allowlist, allowed hosts, protected files, and the OPA policy for isolation |
+| `harness/workflows` | The brief, and the fixed commands before and after the agent |
+| `harness/skills` | [Skills](skills.md) |
+
+To give a host a key, name it in the route and map it to a variable on your machine:
+
+```toml
+[credentials]
+cred_pkg_ro = "FORKBOX_PKG_TOKEN"
+
+[[egress.routes]]
+host = "packages.example.com"
+methods = ["GET"]
+path_prefix = "/npm"
+credential = "cred_pkg_ro"
+```
+
+`isolation.rego` decides how strong the sandbox must be. It gets the tenant, the workflow and what the driver offers. The shipped policy always demands a microVM. The command line acts as the tenant `local`. A hosted service must call `forkbox_harness::execute` with the tenant it authenticated.
+
+## Results
+
+Each run writes `runs/<run_id>/`:
+
+| File | What it is |
+| --- | --- |
+| `host.jsonl` | Host decisions, in order. The evidence |
+| `guest.untrusted.jsonl` | What the sandbox printed. A debugging aid |
+| `patch.untrusted.diff` | The patch, present only if it passed the artifact gate |
+
+Exit codes: `0` patch accepted and checks passed, `2` run finished but the patch was rejected or a check failed, `1` the run failed.

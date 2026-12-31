@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1268 776" font-family="Segoe UI, Helvetica, Arial, sans-serif" role="img" aria-label="forkbox architecture: the agent loop proposes, the policy gate decides, a microVM runs the code, and an artifact gate and egress broker guard the exits"><defs><marker id="ink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1f2430"/></marker><marker id="amb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#a8660c"/></marker><marker id="blu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2459a6"/></marker><marker id="grn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2a7240"/></marker></defs>
+<rect x="0.5" y="0.5" width="1267" height="775" rx="12" fill="#ffffff" stroke="#c3c9d4" stroke-width="1"/>
+<rect x="24" y="22" width="1220" height="46" rx="8" fill="#fdf3f2" stroke="#b3372f" stroke-width="1.5"/>
+<text x="40" y="51" font-size="15" fill="#b3372f" font-weight="600" text-anchor="start">Assumed hostile</text>
+<text x="176" y="51" font-size="14" fill="#1f2430" font-weight="400" text-anchor="start">The code in the sandbox, and every word the model reads or writes. Neither one decides anything.</text>
+<rect x="24" y="88" width="340" height="536" rx="8" fill="#fbfcfd" stroke="#c3c9d4" stroke-width="1.5"/>
+<text x="40" y="116" font-size="16" fill="#1f2430" font-weight="600" text-anchor="start">Your machine: control</text>
+<rect x="904" y="88" width="340" height="536" rx="8" fill="#fbfcfd" stroke="#c3c9d4" stroke-width="1.5"/>
+<text x="920" y="116" font-size="16" fill="#1f2430" font-weight="600" text-anchor="start">Your machine: exits</text>
+<rect x="40" y="134" width="308" height="64" rx="8" fill="#f6f7f9" stroke="#c3c9d4" stroke-width="1.5"/>
+<text x="54" y="159" font-size="15" fill="#1f2430" font-weight="600" text-anchor="start">You</text>
+<text x="54" y="180" font-size="13" fill="#5b6372" font-weight="400" text-anchor="start">A repository and a task</text>
+<rect x="40" y="232" width="308" height="82" rx="8" fill="#fdf6ea" stroke="#a8660c" stroke-width="1.5"/>
+<text x="54" y="257" font-size="15" fill="#a8660c" font-weight="600" text-anchor="start">Agent loop</text>
+<text x="54" y="278" font-size="13" fill="#5b6372" font-weight="400" text-anchor="start">Claude, guided by skills.</text>
+<text x="54" y="296" font-size="13" fill="#5b6372" font-weight="400" text-anchor="start">It can only propose an action.</text>
+<rect x="40" y="362" width="308" height="82" rx="8" fill="#f6f7f9" stroke="#1f2430" stroke-width="2.5"/>
+<text x="54" y="387" font-size="15" fill="#1f2430" font-weight="600" text-anchor="start">Policy gate</text>
+<text x="54" y="408" font-size="13" fill="#5b6372" font-weight="400" text-anchor="start">Fixed rules, no AI. Every command,</text>
+<text x="54" y="426" font-size="13" fill="#5b6372" font-weight="400" text-anchor="start">every time. Unknown means no.</text>
+<rect x="40" y="508" width="308" height="100" rx="8" fill="#eff5fd" stroke="#2459a6" stroke-width="1.5"/>
+<text x="54" y="533" font-size="15" fill="#2459a6" font-weight="600" text-anchor="start">Control daemon</text>
+<text x="54" y="554" font-size="13" fill="#5b6372" font-weight="400" text-anchor="start">Accepts only what the gate approved.</text>
+<text x="54" y="572" font-size="13" fill="#5b6372" font-weight="400" text-anchor="start">Checks arguments, size, session</text>
+<text x="54" y="590" font-size="13" fill="#5b6372" font-weight="400" text-anchor="start">and time again.</text>
+<path d="M194 198V228" fill="none" stroke="#1f2430" stroke-width="2" marker-end="url(#ink)"/>
+<path d="M194 314V358" fill="none" stroke="#a8660c" stroke-width="2" stroke-dasharray='6 4' marker-end="url(#amb)"/>
+<text x="206" y="342" font-size="12" fill="#a8660c" font-weight="400" text-anchor="start">proposals</text>
+<path d="M194 444V504" fill="none" stroke="#1f2430" stroke-width="2" marker-end="url(#ink)"/>
+<text x="206" y="479" font-size="12" fill="#1f2430" font-weight="400" text-anchor="start">approved commands</text>
+<rect x="474" y="88" width="320" height="536" rx="4" fill="#fdf3f2" stroke="#b3372f" stroke-width="3"/>
+<text x="490" y="116" font-size="16" fill="#b3372f" font-weight="600" text-anchor="start">Firecracker microVM, one per run</text>
+<rect x="490" y="134" width="288" height="256" rx="8" fill="#fbe9e7" stroke="#b3372f" stroke-width="1.5"/>
+<text x="504" y="157" font-size="13" fill="#1f2430" font-weight="600" text-anchor="start">Its own Linux kernel</text>
+<rect x="504" y="170" width="260" height="206" rx="8" fill="#fdf3f2" stroke="#b3372f" stroke-width="1.5"/>
+<text x="518" y="193" font-size="13" fill="#1f2430" font-weight="400" text-anchor="start">Non-root user, syscall filter, limits</text>
+<rect x="518" y="206" width="232" height="156" rx="8" fill="#f3f4f6" stroke="#5b6372" stroke-width="1.5"/>
+<text x="532" y="229" font-size="13" fill="#1f2430" font-weight="400" text-anchor="start">Read-only system disk</text>
+<rect x="532" y="242" width="204" height="106" rx="8" fill="#fdf6ea" stroke="#a8660c" stroke-width="1.5"/>
+<text x="546" y="265" font-size="13" fill="#1f2430" font-weight="400" text-anchor="start">Throwaway /workspace</text>
+<rect x="546" y="280" width="176" height="54" rx="8" fill="#f6d5d1" stroke="#b3372f" stroke-width="1.5"/>
+<text x="634" y="312" font-size="14" fill="#b3372f" font-weight="600" text-anchor="middle">Untrusted code</text>
+<rect x="490" y="404" width="288" height="86" rx="8" fill="#fdf6ea" stroke="#a8660c" stroke-width="1.5"/>
+<text x="504" y="428" font-size="13" fill="#a8660c" font-weight="600" text-anchor="start">What is not in here</text>
+<text x="504" y="449" font-size="13" fill="#5b6372" font-weight="400" text-anchor="start">No network card. No passwords or keys.</text>
+<text x="504" y="469" font-size="13" fill="#5b6372" font-weight="400" text-anchor="start">No folder shared with your machine.</text>
+<text x="634" y="512" font-size="12" fill="#b3372f" font-weight="600" text-anchor="middle">Only two ways in or out (vsock)</text>
+<rect x="490" y="524" width="140" height="84" rx="8" fill="#eff5fd" stroke="#2459a6" stroke-width="1.5"/>
+<text x="560" y="560" font-size="14" fill="#2459a6" font-weight="600" text-anchor="middle">Commands</text>
+<text x="560" y="581" font-size="12" fill="#5b6372" font-weight="400" text-anchor="middle">run, status, stop</text>
+<rect x="638" y="524" width="140" height="84" rx="8" fill="#eff5fd" stroke="#2459a6" stroke-width="1.5"/>
+<text x="708" y="560" font-size="14" fill="#2459a6" font-weight="600" text-anchor="middle">Web requests</text>
+<text x="708" y="581" font-size="12" fill="#5b6372" font-weight="400" text-anchor="middle">frames, not a network</text>
+<rect x="920" y="134" width="308" height="100" rx="8" fill="#eff8f1" stroke="#2a7240" stroke-width="1.5"/>
+<text x="934" y="159" font-size="15" fill="#2a7240" font-weight="600" text-anchor="start">Artifact gate</text>
+<text x="934" y="180" font-size="13" fill="#5b6372" font-weight="400" text-anchor="start">Reads one file through a second, clean VM.</text>
+<text x="934" y="198" font-size="13" fill="#5b6372" font-weight="400" text-anchor="start">Checks the patch line by line. Blocks CI,</text>
+<text x="934" y="216" font-size="13" fill="#5b6372" font-weight="400" text-anchor="start">build and hook files, and known secrets.</text>
+<rect x="920" y="266" width="308" height="64" rx="8" fill="#f6f7f9" stroke="#c3c9d4" stroke-width="1.5"/>
+<text x="934" y="291" font-size="15" fill="#1f2430" font-weight="600" text-anchor="start">Your review</text>
+<text x="934" y="312" font-size="13" fill="#5b6372" font-weight="400" text-anchor="start">One patch, still marked untrusted</text>
+<rect x="920" y="392" width="308" height="64" rx="8" fill="#f6f7f9" stroke="#c3c9d4" stroke-width="1.5"/>
+<text x="934" y="417" font-size="15" fill="#1f2430" font-weight="600" text-anchor="start">Vault</text>
+<text x="934" y="438" font-size="13" fill="#5b6372" font-weight="400" text-anchor="start">Keys stay here, on your side</text>
+<rect x="920" y="508" width="308" height="100" rx="8" fill="#eff5fd" stroke="#2459a6" stroke-width="1.5"/>
+<text x="934" y="533" font-size="15" fill="#2459a6" font-weight="600" text-anchor="start">Egress broker</text>
+<text x="934" y="554" font-size="13" fill="#5b6372" font-weight="400" text-anchor="start">Allowed host, method and path only.</text>
+<text x="934" y="572" font-size="13" fill="#5b6372" font-weight="400" text-anchor="start">No private addresses, tunnels or sneaky</text>
+<text x="934" y="590" font-size="13" fill="#5b6372" font-weight="400" text-anchor="start">redirects. Adds the key on the way out.</text>
+<path d="M1074 234V262" fill="none" stroke="#2a7240" stroke-width="2" marker-end="url(#grn)"/>
+<path d="M1074 456V504" fill="none" stroke="#2459a6" stroke-width="2" marker-end="url(#blu)"/>
+<path d="M356 566H482" fill="none" stroke="#2459a6" stroke-width="2" marker-end="url(#blu)" marker-start='url(#blu)'/>
+<text x="419" y="552" font-size="12" fill="#2459a6" font-weight="400" text-anchor="middle">checked calls</text>
+<path d="M782 566H914" fill="none" stroke="#2459a6" stroke-width="2" marker-end="url(#blu)"/>
+<text x="849" y="540" font-size="12" fill="#2459a6" font-weight="400" text-anchor="middle">cut off before</text>
+<text x="849" y="555" font-size="12" fill="#2459a6" font-weight="400" text-anchor="middle">tests run</text>
+<path d="M740 295H849V184H914" fill="none" stroke="#2a7240" stroke-width="2" marker-end="url(#grn)"/>
+<text x="849" y="150" font-size="12" fill="#2a7240" font-weight="400" text-anchor="middle">only after</text>
+<text x="849" y="166" font-size="12" fill="#2a7240" font-weight="400" text-anchor="middle">the VM is dead</text>
+<rect x="24" y="648" width="1220" height="62" rx="8" fill="#f6f7f9" stroke="#5b6372" stroke-width="1.5"/>
+<text x="40" y="674" font-size="15" fill="#1f2430" font-weight="600" text-anchor="start">Host log</text>
+<text x="40" y="695" font-size="13" fill="#5b6372" font-weight="400" text-anchor="start">Every approval, denial and stage, written on your side. What the sandbox prints goes to a separate file and never counts as evidence.</text>
+<path d="M40 742H74" fill="none" stroke="#a8660c" stroke-width="2" stroke-dasharray='6 4' marker-end="url(#amb)"/>
+<text x="88" y="746" font-size="12" fill="#5b6372" font-weight="400" text-anchor="start">untrusted proposal</text>
+<path d="M230 742H264" fill="none" stroke="#1f2430" stroke-width="2" marker-end="url(#ink)"/>
+<text x="278" y="746" font-size="12" fill="#5b6372" font-weight="400" text-anchor="start">approved</text>
+<path d="M420 742H454" fill="none" stroke="#2459a6" stroke-width="2" marker-end="url(#blu)"/>
+<text x="468" y="746" font-size="12" fill="#5b6372" font-weight="400" text-anchor="start">checked channel</text>
+<path d="M610 742H644" fill="none" stroke="#2a7240" stroke-width="2" marker-end="url(#grn)"/>
+<text x="658" y="746" font-size="12" fill="#5b6372" font-weight="400" text-anchor="start">checked result</text>
+</svg>
