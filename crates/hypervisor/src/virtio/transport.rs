@@ -1,6 +1,4 @@
-use vmm_sys_util::eventfd::EventFd;
-
-use super::{Identity, Queue};
+use super::{Identity, Queue, Signal};
 use crate::Error;
 
 const MAGIC: u32 = 0x7472_6976;
@@ -21,12 +19,12 @@ pub(crate) struct Transport {
     selected: usize,
     status: u32,
     pending: u32,
-    line: EventFd,
+    lines: Vec<Box<dyn Signal>>,
     pub queues: Vec<Queue>,
 }
 
 impl Transport {
-    pub(crate) fn new(identity: Identity, line: EventFd) -> Self {
+    pub(crate) fn new(identity: Identity, lines: Vec<Box<dyn Signal>>) -> Self {
         Self {
             queues: vec![Queue::default(); identity.queues],
             identity,
@@ -36,8 +34,13 @@ impl Transport {
             selected: 0,
             status: 0,
             pending: 0,
-            line,
+            lines,
         }
+    }
+
+    pub(crate) fn run_with(&mut self, queues: Vec<Queue>) {
+        self.queues = queues;
+        self.status = DRIVER_OK;
     }
 
     pub(crate) fn is_running(&self) -> bool {
@@ -46,7 +49,7 @@ impl Transport {
 
     pub(crate) fn interrupt(&mut self) -> Result<(), Error> {
         self.pending |= USED_BUFFER;
-        Ok(self.line.write(1)?)
+        self.lines.iter().try_for_each(|line| line.raise())
     }
 
     pub(crate) fn read(&self, offset: u64, data: &mut [u8]) {

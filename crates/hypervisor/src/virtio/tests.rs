@@ -278,11 +278,16 @@ fn a_guest_cannot_open_channels_or_stall_the_service() {
     let memory = Arc::new(GuestMemory::new(0x40000).unwrap());
     let wake = Arc::new(eventfd(0, EventfdFlags::NONBLOCK).unwrap());
     let line = EventFd::new(0).unwrap();
-    let slot = Slot::new(Box::new(Vsock::new(3, Arc::clone(&wake))), line);
+    let slot = Slot::new(Box::new(Vsock::new(Arc::clone(&wake))), line);
     let path = std::env::temp_dir().join(format!("forkbox-vsock-{}", std::process::id()));
     let listener = UnixListener::bind(&path).unwrap();
     std::fs::remove_file(&path).unwrap();
-    let mut service = Service::new(3, listener, wake, Arc::clone(&memory), Arc::new(slot));
+    let mut service = Service::new(
+        listener,
+        vec![wake.try_clone().unwrap()],
+        Arc::clone(&memory),
+        Arc::new(slot),
+    );
 
     let request = Header {
         source: 3,
