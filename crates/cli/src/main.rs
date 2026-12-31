@@ -1,0 +1,108 @@
+mod options;
+
+use std::process::ExitCode;
+use std::sync::Arc;
+
+use anyhow::Context;
+use clap::Parser;
+use forkbox_core::identity::TenantId;
+use forkbox_egress::{EnvVault, HttpsUpstream};
+use forkbox_harness::{
+    Backends, Briefing, ClaudePlanner, Config, Planner, RunPlan, RunReport, ScriptedPlanner,
+    SkillLibrary, Verdict, Workflow, execute,
+};
+use forkbox_policy::IsolationPolicy;
+use forkbox_sandbox::FirecrackerDriver;
+
+use options::{Cli, Command, RunOptions};
+
+const OPERATOR: &str = "local";
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    let Command::Run(options) = Cli::parse().command;
+    match run(options).await {
+        Ok(report) => {
+            print(&report);
+            let verified = report.verification.iter().all(|check| check.passed);
+            match report.verdict {
+                Verdict::Delivered { .. } | Verdict::Unchanged if verified => ExitCode::SUCCESS,
+                _ => ExitCode::from(2),
+            }
+        }
+        Err(error) => {
+            eprintln!("forkbox: {error:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run(options: RunOptions) -> anyhow::Result<RunReport> {
+    let config = Config::load(&options.harness.join("policies").join("default.toml"))?;
+    let rego = options.harness.join("policies").join("isolation.rego");
+    let isolation = std::fs::read_to_string(&rego)
+        .with_context(|| format!("cannot read {}", rego.display()))?;
+    let isolation = IsolationPolicy::parse("isolation.rego", isolation)?;
+    let workflow = format!("{}.toml", options.workflow);
+    let workflow = Workflow::load(&options.harness.join("workflows").join(workflow))?;
+    let skills = SkillLibrary::load(&options.harness.join("skills"))?;
+    let vault = EnvVault::load(&config.credentials)?;
+    let driver = FirecrackerDriver::new(config.isolation.firecracker.clone());
+
+    let mut planner: Box<dyn Planner> = match &options.script {
+        Some(path) => {
+            let script = std::fs::read_to_string(path)
+                .with_context(|| format!("cannot read {}", path.display()))?;
+            Box::new(ScriptedPlanner::parse(&script)?)
+        }
+        None => {
+            let briefing = Briefing::compose(&workflow, &skills, &options.task);
+            Box::new(ClaudePlanner::from_env(briefing)?)
+        }
+    };
+    let plan = RunPlan {
+        config,
+        workflow,
+        skills,
+        tenant: TenantId::parse(OPERATOR)?,
+        source: options.source,
+        isolation,
+        output_root: options.output,
+    };
+    let backends = Backends {
+        driver: &driver,
+        planner: planner.as_mut(),
+        vault: Arc::new(vault),
+        upstream: Arc::new(HttpsUpstream::new()?),
+    };
+    let interrupt = async {
+        if tokio::signal::ctrl_c().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    };
+    Ok(execute(&plan, backends, interrupt).await?)
+}
+
+fn print(report: &RunReport) {
+    println!("run       {}", report.run);
+    println!("records   {}", report.directory.display());
+    for check in &report.verification {
+        let result = if check.passed { "passed" } else { "FAILED" };
+        println!("verify    {} {result}", check.command);
+    }
+    match &report.verdict {
+        Verdict::Delivered { patch, files } => {
+            println!(
+                "patch     {} (untrusted, review before applying)",
+                patch.display()
+            );
+            println!("files     {}", files.join(", "));
+        }
+        Verdict::Unchanged => println!("patch     no changes"),
+        Verdict::Missing => println!("patch     missing"),
+        Verdict::Rejected { reason } => println!("patch     rejected: {reason}"),
+    }
+    if !report.summary.is_empty() {
+        println!("agent     {:?}", report.summary);
+    }
+}
