@@ -16,6 +16,7 @@ forkbox-control = { path = "crates/control" }
 forkbox-sandbox = { path = "crates/sandbox" }
 forkbox-egress = { path = "crates/egress" }
 forkbox-artifact = { path = "crates/artifact" }
+forkbox-hypervisor = { path = "crates/hypervisor" }
 forkbox-harness = { path = "crates/harness" }
 
 anthropic = { version = "0.5", features = ["schemars"] }
@@ -27,13 +28,15 @@ globset = { version = "0.4", features = ["serde1"] }
 http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
+kvm-bindings = { version = "0.14", features = ["fam-wrappers"] }
+kvm-ioctls = "0.25"
 libc = "0.2"
 percent-encoding = "2"
 rand = "0.9"
 regex = "1"
 regorus = { version = "0.15", default-features = false, features = ["arc"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
-rustix = { version = "1", features = ["fs", "mount", "process"] }
+rustix = { version = "1", features = ["event", "fs", "mm", "mount", "net", "process", "rand", "thread"] }
 schemars = "1"
 seccompiler = "0.5"
 secrecy = "0.10"
@@ -46,6 +49,7 @@ thiserror = "2"
 tokio = { version = "1", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 toml = "0.9"
 url = "2"
+vmm-sys-util = "0.15"
 vsock = "0.5"
 walkdir = "2"
 
