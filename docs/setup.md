@@ -1,53 +1,69 @@
-# Set up the microVM
+# Set up forkbox
 
-You need Linux with KVM, or Windows with an Ubuntu WSL2 distribution. Check that `/dev/kvm` exists there. Install `squashfs-tools` and `e2fsprogs` in it.
+## Use it
 
-## 1. Build
+You need a 64-bit Intel or AMD machine with Ubuntu 22.04 or newer, or a similar Linux with cgroup v2. KVM is needed for the strongest tier. Turn on virtualization in the BIOS if `/dev/kvm` is missing.
 
-The host program can be built anywhere. The two Linux programs need the musl target:
+Unpack a release and install it. Nothing has to be compiled:
+
+```sh
+tar xf forkbox-linux-x86_64.tar.gz
+sudo ./forkbox/install.sh
+forkbox tiers
+```
+
+It installs to `/opt/forkbox`, under 200 MB, and survives a reboot. It lets your user start the sandbox helper without a password, and only that helper with that folder. `sudo ./forkbox/install.sh --remove` undoes everything.
+
+A sandbox gets 2 processors and 2 GB of memory, but never more than half the memory of the machine. Memory is only taken when used. Change the limits under `[resources]` in `/opt/forkbox/harness/policies/default.toml`.
+
+The `own` tier also needs `node`, `npm` and `git` on the machine for the `patch` workflow, or `python3` and `poppler-utils` for the others.
+
+There is no published release yet. Build one with the next section.
+
+## Build a release
+
+On Ubuntu with `squashfs-tools` and `curl`, 8 GB of memory and 6 GB of free disk. Every download is checked against `release/sources.txt`:
+
+```sh
+sudo sh release/build.sh cache out
+```
+
+A pushed `v*` tag builds and publishes the same file on GitHub.
+
+## Develop
+
+Work on Linux, or on Windows with an Ubuntu WSL2 distribution. The host program can be built anywhere. The two Linux programs need the musl target:
 
 ```sh
 rustup target add x86_64-unknown-linux-musl
-cargo build --release -p forkbox-cli
+cargo build -p forkbox-cli
 CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
   cargo build --release -p forkbox-guest -p forkbox-vmm --target x86_64-unknown-linux-musl --target-dir target/guest
 ```
 
-## 2. Download
-
-Get these two and check their published checksums:
-
-| File | Tested with |
-| --- | --- |
-| [Alpine minirootfs](https://alpinelinux.org/downloads/), x86_64 | 3.25.1 |
-| [Linux source](https://kernel.org) | 6.18.71 |
-
-## 3. Install
-
-Run as root, on Linux or inside WSL:
+Then, as root on Linux or inside WSL, with the files named in `release/sources.txt`:
 
 ```sh
 bin=target/guest/x86_64-unknown-linux-musl/release
-sh guest/microvm/build-kernel.sh <alpine-minirootfs.tar.gz> <linux.tar.xz> target/assets
-sh guest/microvm/build-rootfs.sh <alpine-minirootfs.tar.gz> $bin/forkbox-guest target/assets
-sh guest/microvm/install.sh /run/forkbox target/assets $bin/forkbox-vmm --memory
+sh guest/build-kernel.sh machine alpine.tar.gz linux-6.18.71.tar.xz target/assets
+sh guest/build-kernel.sh user ubuntu.tar.gz linux-6.18.71.tar.xz target/assets
+sh guest/build-rootfs.sh alpine.tar.gz $bin/forkbox-guest target/assets
+sh guest/install.sh /run/forkbox target/assets $bin/forkbox-vmm $bin/forkbox-guest --memory
 ```
 
-The kernel build needs about 4 GB of free memory and is only repeated when `kernel.config` or the kernel version changes.
+`--memory` keeps everything in RAM, so run `install.sh` again after a reboot or `wsl --shutdown`. The kernels are only rebuilt when their configuration or version changes.
 
-`--memory` keeps everything in RAM, so run `install.sh` again after a reboot or `wsl --shutdown`. For a server, install to a disk path without `--memory`, and set `root` under `[isolation.microvm]` in `harness/policies/default.toml`.
-
-`forkbox-vmm` starts as root, through `sudo -n` on Linux and `wsl.exe -u root` on Windows. The part that runs the machine drops to an unprivileged user before the guest starts.
-
-## 4. Check
+Check your work:
 
 ```sh
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cargo test -p forkbox-cli --test sandbox -- --ignored
+cargo test -p forkbox-cli -- --ignored
 ```
 
-The engine only builds on Linux, so run its own tests there with `cargo test -p forkbox-hypervisor`. The last command above starts a real microVM, runs the hostile example and asserts that each attack is blocked.
+The engine only builds on Linux, so run its own tests there with `cargo test -p forkbox-hypervisor -p forkbox-vmm`. The last command above runs the hostile example on all four tiers and every use case, and asserts that each attack is blocked.
+
+On Windows, add `--test-threads=1` to the last command. WSL can hang for 30 seconds when several programs start in it at the same moment from a new terminal.
 
 ## Configure
 
@@ -70,7 +86,7 @@ path_prefix = "/npm"
 credential = "cred_pkg_ro"
 ```
 
-`isolation.rego` decides how strong the sandbox must be. It gets the tenant, the workflow and what the driver offers. The shipped policy always demands a microVM. The command line acts as the tenant `local`. A hosted service must call `forkbox_harness::execute` with the tenant it authenticated.
+`isolation.rego` decides how strong the sandbox must be, from the tenant, the workflow and `--trust`. See [isolation tiers](isolation.md). The command line acts as the tenant `local`. A hosted service must call `forkbox_harness::execute` with the tenant it authenticated.
 
 ## Results
 
@@ -80,6 +96,6 @@ Each run writes `runs/<run_id>/`:
 | --- | --- |
 | `host.jsonl` | Host decisions, in order. The evidence |
 | `guest.untrusted.jsonl` | What the sandbox printed. A debugging aid |
-| `patch.untrusted.diff` | The patch, present only if it passed the artifact gate |
+| `patch.untrusted.diff`, `report.untrusted.md` or `table.untrusted.csv` | The result, present only if it passed the artifact gate |
 
-Exit codes: `0` patch accepted and checks passed, `2` run finished but the patch was rejected or a check failed, `1` the run failed.
+Exit codes: `0` result accepted and checks passed, `2` run finished but the result was rejected or a check failed, `1` the run failed.

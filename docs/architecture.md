@@ -62,6 +62,8 @@ flowchart LR
 
 Solid arrows are Rust dependencies. Dotted arrows cross a process or machine boundary. `core` and `protocol` hold the shared types.
 
+The sandbox is a microVM unless the operator trusts the code more. See [isolation tiers](isolation.md).
+
 | Box | Crate | Rule it enforces |
 | --- | --- | --- |
 | Agent loop | `harness` | Model output is a `Proposal`, never an action |
@@ -72,7 +74,7 @@ Solid arrows are Rust dependencies. Dotted arrows cross a process or machine bou
 | Web requests channel | `protocol::egress` | The guest has no network interface except loopback |
 | Egress broker | `egress` | Host, method and path allowlist; public addresses only; every redirect re-checked; each request number works once |
 | Vault | `egress::vault` | Secrets are read on the host and added on the outbound leg |
-| Artifact gate | `artifact` | Strict diff grammar, protected paths, secret scan; output stays untrusted |
+| Artifact gate | `artifact` | One strict format per workflow: patch, report or table. Protected paths, secret scan; output stays untrusted |
 | Host log | `core::telemetry` | Separate file from guest output; the run stops if it cannot be written |
 
 ## Decisions
@@ -81,7 +83,7 @@ Solid arrows are Rust dependencies. Dotted arrows cross a process or machine bou
 
 **The proxy speaks plain HTTP to the guest and HTTPS upstream.** It avoids a private CA in the guest. The cost is that tools must accept an `http://` registry address.
 
-**Rego decides the tier, Rust enforces it.** The policy is evaluated in process, without network or clock builtins. It sees the tenant, the workflow and the tier the driver offers. The shipped policy always demands a microVM. An error, a conflict, a missing answer or an unknown tier refuses the run. Rego cannot switch off the other controls.
+**Rego decides the tier, Rust enforces it.** The policy is evaluated in process, without network or clock builtins. It sees the tenant, the workflow and how far the operator trusts the code. Hostile is the default and demands a microVM. Rust then picks the lightest usable tier that is strong enough, and [never a weaker one](isolation.md). An error, a conflict, a missing answer or an unknown tier refuses the run. Rego cannot switch off the other controls.
 
 **DNS is filtered in the resolver the connection uses.** A name that resolves to any non-public address fails, and the socket can only use addresses that passed. There is no second lookup to rebind.
 
@@ -95,9 +97,11 @@ Solid arrows are Rust dependencies. Dotted arrows cross a process or machine bou
 
 **The privileged part is one small program.** `forkbox-vmm` creates the disk, starts the machine and bridges vsock to pipes. It takes a sandbox id and numbers, never a path or text from the guest. If its owner disappears, its input closes and the VM is killed. Disks left by a crash are removed by a later launch, once they are older than twice the lifetime.
 
-**Limits hold twice.** The VM size caps the machine. Inside it, a cgroup caps memory and processes for everything that is not init, so hostile code cannot starve init.
+**Limits hold twice.** A host cgroup caps CPU, memory and processes of every sandbox. Inside the VM, a cgroup caps memory and processes for everything that is not init, so hostile code cannot starve init.
 
 **The import carries its length.** The guest can tell a complete archive from one that was cut short.
+
+**A crash leaves nothing behind.** When the host sends crashes to a handler program, the usual core limit of zero is ignored. Every sandbox process sets the one value that stops it, so sandbox memory never reaches a host program.
 
 **The guest agent is not dumpable.** It shares a UID with the code it runs, so without this a hostile process could write forged frames to its file descriptors.
 
@@ -113,7 +117,9 @@ Solid arrows are Rust dependencies. Dotted arrows cross a process or machine bou
 - The guest syscall filter is a list of forbidden calls, not the allowlist of part 3.
 - The engine is new and has had no outside security review. A flaw in it or in KVM would weaken the wall, which is why the network, key and patch checks sit outside the VM.
 - The engine runs on x86-64 only.
-- The machine runs without a host cgroup, so host CPU is limited only by the number of virtual CPUs.
+- A process and a container share the host kernel. They are only offered for code the operator vouches for.
+- The user-space kernel tier is slow and new. Its kernel is the real Linux, so a bug there gives control of an unprivileged, filtered process, not of the host.
+- Command output reaches the model. The artifact gate guards what lands on disk, not what the model reads.
 - The secret scan matches known shapes. Encoding a secret defeats it. Keeping secrets out of the sandbox is the real control.
 - Protected paths cover known CI and build files. A patch can still change code that CI runs, which is why it is delivered as untrusted.
 - Bodies are buffered: 1 MiB per request, 32 MiB per response.
@@ -124,7 +130,7 @@ The design has eight parts. The overview above is the first, and it is complete.
 
 | Part | Already here | Still to build |
 | --- | --- | --- |
-| 2 Isolation tiers | Tier type, fail-closed check, microVM engine | Drivers for gVisor and macOS |
+| 2 Isolation tiers | Trust levels, tier selection, all four tiers | A macOS driver |
 | 3 Hardening | Non-root, no capabilities, no-new-privileges, memory, pid, fd and time limits | Allowlist seccomp profile, denial signals from the guest |
 | 4 Export | All five steps | Archive extraction inside the guest, wider scan |
 | 5 Egress | All five proxy steps, offline test phase | Streaming bodies, TLS termination for tools that need it |
