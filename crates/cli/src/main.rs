@@ -12,7 +12,7 @@ use forkbox_harness::{
     SkillLibrary, Verdict, Workflow, execute,
 };
 use forkbox_policy::IsolationPolicy;
-use forkbox_sandbox::FirecrackerDriver;
+use forkbox_sandbox::MicroVmDriver;
 
 use options::{Cli, Command, RunOptions};
 
@@ -47,7 +47,7 @@ async fn run(options: RunOptions) -> anyhow::Result<RunReport> {
     let workflow = Workflow::load(&options.harness.join("workflows").join(workflow))?;
     let skills = SkillLibrary::load(&options.harness.join("skills"))?;
     let vault = EnvVault::load(&config.credentials)?;
-    let driver = FirecrackerDriver::new(config.isolation.firecracker.clone());
+    let driver = MicroVmDriver::new(config.isolation.microvm.clone());
 
     let mut planner: Box<dyn Planner> = match &options.script {
         Some(path) => {

@@ -8,7 +8,7 @@ use forkbox_protocol::microvm::{
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::time::timeout;
 
-use super::FirecrackerSettings;
+use super::MicroVmSettings;
 use crate::driver::{Channel, ChannelKind, Exported, ResourceLimits, Sandbox, SandboxError};
 use crate::process::{Launcher, owned};
 use crate::transfer::{confirm_import, request_export, wait_for_exporter, with_length};
@@ -18,7 +18,7 @@ const HALT_DEADLINE: Duration = Duration::from_secs(15);
 const MAX_COMPLAINT: u64 = 500;
 const IMPORT_DEADLINE: Duration = Duration::from_secs(120);
 
-pub(super) struct FirecrackerSandbox {
+pub(super) struct MicroVmSandbox {
     vmm: Launcher,
     id: String,
     root: String,
@@ -27,12 +27,8 @@ pub(super) struct FirecrackerSandbox {
     stopped: bool,
 }
 
-impl FirecrackerSandbox {
-    pub(super) fn new(
-        id: &SandboxId,
-        settings: &FirecrackerSettings,
-        limits: ResourceLimits,
-    ) -> Self {
+impl MicroVmSandbox {
+    pub(super) fn new(id: &SandboxId, settings: &MicroVmSettings, limits: ResourceLimits) -> Self {
         let mut prefix = if cfg!(windows) {
             settings.windows_launcher.clone()
         } else {
@@ -134,7 +130,7 @@ async fn complaint(machine: Channel) -> String {
 }
 
 #[async_trait]
-impl Sandbox for FirecrackerSandbox {
+impl Sandbox for MicroVmSandbox {
     async fn import(&self, archive: Vec<u8>) -> Result<(), SandboxError> {
         let args = self.connect(SANDBOX_MODE, IMPORT_PORT);
         let reply = self

@@ -1,5 +1,5 @@
 mod driver;
-mod firecracker;
+mod microvm;
 mod process;
 mod transfer;
 
@@ -7,4 +7,4 @@ pub use driver::{
     Channel, ChannelKind, ChannelReader, ChannelWriter, Exported, IsolationDriver, ResourceLimits,
     Sandbox, SandboxError,
 };
-pub use firecracker::{FirecrackerDriver, FirecrackerSettings};
+pub use microvm::{MicroVmDriver, MicroVmSettings};

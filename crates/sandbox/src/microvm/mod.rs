@@ -6,28 +6,28 @@ use forkbox_core::isolation::IsolationTier;
 use serde::Deserialize;
 
 use crate::driver::{IsolationDriver, ResourceLimits, Sandbox, SandboxError};
-use sandbox::FirecrackerSandbox;
+use sandbox::MicroVmSandbox;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct FirecrackerSettings {
+pub struct MicroVmSettings {
     pub root: String,
     pub linux_launcher: Vec<String>,
     pub windows_launcher: Vec<String>,
 }
 
-pub struct FirecrackerDriver {
-    settings: FirecrackerSettings,
+pub struct MicroVmDriver {
+    settings: MicroVmSettings,
 }
 
-impl FirecrackerDriver {
-    pub fn new(settings: FirecrackerSettings) -> Self {
+impl MicroVmDriver {
+    pub fn new(settings: MicroVmSettings) -> Self {
         Self { settings }
     }
 }
 
 #[async_trait]
-impl IsolationDriver for FirecrackerDriver {
+impl IsolationDriver for MicroVmDriver {
     fn tier(&self) -> IsolationTier {
         IsolationTier::MicroVm
     }
@@ -37,7 +37,7 @@ impl IsolationDriver for FirecrackerDriver {
         id: &SandboxId,
         limits: &ResourceLimits,
     ) -> Result<Box<dyn Sandbox>, SandboxError> {
-        let mut sandbox = FirecrackerSandbox::new(id, &self.settings, limits.clone());
+        let mut sandbox = MicroVmSandbox::new(id, &self.settings, limits.clone());
         if let Err(error) = sandbox.start().await {
             return Err(match sandbox.destroy().await {
                 Ok(()) => error,
