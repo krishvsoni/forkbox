@@ -106,7 +106,11 @@ async fn delivers_an_untrusted_patch_through_every_stage() {
         .run(r#"[[{"action":"load_skill","name":"repair"}],[{"action":"finish","summary":"ok"}]]"#)
         .await
         .unwrap();
-    let Verdict::Delivered { patch, files } = report.verdict else {
+    let Verdict::Delivered {
+        result: patch,
+        files,
+    } = report.verdict
+    else {
         panic!("{:?}", report.verdict);
     };
     assert_eq!(files, ["src/a.js"]);

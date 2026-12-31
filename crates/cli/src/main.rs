@@ -49,7 +49,7 @@ async fn run(options: RunOptions) -> anyhow::Result<RunReport> {
     let isolation = IsolationPolicy::parse("isolation.rego", isolation)?;
     let workflow = format!("{}.toml", options.workflow);
     let workflow = Workflow::load(&options.harness.join("workflows").join(workflow))?;
-    let skills = SkillLibrary::load(&options.harness.join("skills"))?;
+    let skills = SkillLibrary::load(&options.harness.join("skills"))?.only(&workflow.skills)?;
     let vault = EnvVault::load(&config.credentials)?;
     let drivers = local_drivers(&config.isolation);
 
@@ -104,16 +104,16 @@ fn print(report: &RunReport) {
         println!("verify    {} {result}", check.command);
     }
     match &report.verdict {
-        Verdict::Delivered { patch, files } => {
+        Verdict::Delivered { result, files } => {
             println!(
-                "patch     {} (untrusted, review before applying)",
-                patch.display()
+                "result    {} (untrusted, review before using)",
+                result.display()
             );
             println!("files     {}", files.join(", "));
         }
-        Verdict::Unchanged => println!("patch     no changes"),
-        Verdict::Missing => println!("patch     missing"),
-        Verdict::Rejected { reason } => println!("patch     rejected: {reason}"),
+        Verdict::Unchanged => println!("result    no changes"),
+        Verdict::Missing => println!("result    missing"),
+        Verdict::Rejected { reason } => println!("result    rejected: {reason}"),
     }
     if !report.summary.is_empty() {
         println!("agent     {:?}", report.summary);

@@ -5,6 +5,8 @@ use serde::Deserialize;
 use thiserror::Error;
 
 use crate::diff::{DiffError, parse};
+use crate::report::{self, ReportError};
+use crate::table::{TableError, TableRules};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -12,6 +14,25 @@ pub struct ArtifactPolicy {
     pub max_bytes: u64,
     pub max_files: usize,
     pub protected: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Deliverable {
+    #[default]
+    Patch,
+    Report,
+    Table(TableRules),
+}
+
+impl Deliverable {
+    pub fn file_name(&self) -> &'static str {
+        match self {
+            Self::Patch => "patch.untrusted.diff",
+            Self::Report => "report.untrusted.md",
+            Self::Table(_) => "table.untrusted.csv",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -22,18 +43,22 @@ pub enum Rejection {
     NotText,
     #[error("{0}")]
     Malformed(#[from] DiffError),
+    #[error("{0}")]
+    Report(#[from] ReportError),
+    #[error("{0}")]
+    Table(#[from] TableError),
     #[error("patch touches too many files")]
     TooManyFiles,
     #[error("patch changes a protected path: {0}")]
     ProtectedPath(String),
     #[error("patch changes the file mode of {0}")]
     ModeChange(String),
-    #[error("patch contains something shaped like a secret: {0}")]
+    #[error("result contains something shaped like a secret: {0}")]
     Secret(&'static str),
 }
 
 #[derive(Debug)]
-pub struct ReviewedPatch {
+pub struct Reviewed {
     pub content: Untrusted<String>,
     pub files: Vec<String>,
 }
@@ -61,13 +86,38 @@ impl ArtifactGate {
         self.policy.max_bytes
     }
 
-    pub fn review(&self, artifact: Untrusted<Vec<u8>>) -> Result<ReviewedPatch, Rejection> {
+    pub fn review(
+        &self,
+        artifact: Untrusted<Vec<u8>>,
+        kind: &Deliverable,
+    ) -> Result<Reviewed, Rejection> {
         let bytes = artifact.into_untrusted_inner();
         if bytes.len() as u64 > self.policy.max_bytes {
             return Err(Rejection::TooLarge);
         }
         let text = String::from_utf8(bytes).map_err(|_| Rejection::NotText)?;
-        let files = parse(&text)?;
+        let files = match kind {
+            Deliverable::Patch => self.review_patch(&text)?,
+            Deliverable::Report => {
+                report::check(&text)?;
+                vec![kind.file_name().to_owned()]
+            }
+            Deliverable::Table(rules) => {
+                rules.check(&text)?;
+                vec![kind.file_name().to_owned()]
+            }
+        };
+        if let Some(kind) = self.scanner.find(&text) {
+            return Err(Rejection::Secret(kind));
+        }
+        Ok(Reviewed {
+            files,
+            content: Untrusted::new(text),
+        })
+    }
+
+    fn review_patch(&self, text: &str) -> Result<Vec<String>, Rejection> {
+        let files = parse(text)?;
         if files.len() > self.policy.max_files {
             return Err(Rejection::TooManyFiles);
         }
@@ -80,13 +130,7 @@ impl ArtifactGate {
         if let Some(file) = files.iter().find(|file| file.mode_changed) {
             return Err(Rejection::ModeChange(file.path.clone()));
         }
-        if let Some(kind) = self.scanner.find(&text) {
-            return Err(Rejection::Secret(kind));
-        }
-        Ok(ReviewedPatch {
-            files: files.into_iter().map(|file| file.path).collect(),
-            content: Untrusted::new(text),
-        })
+        Ok(files.into_iter().map(|file| file.path).collect())
     }
 }
 

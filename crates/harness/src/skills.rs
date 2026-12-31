@@ -17,6 +17,8 @@ pub enum SkillError {
     FrontMatter(PathBuf),
     #[error("{0} has the same name as another reference of its skill")]
     DuplicateReference(PathBuf),
+    #[error("the workflow names a skill that does not exist: {0}")]
+    Unknown(String),
 }
 
 struct Skill {
@@ -46,6 +48,14 @@ impl SkillLibrary {
             skills.insert(name, skill);
         }
         Ok(Self { skills })
+    }
+
+    pub fn only(mut self, names: &[String]) -> Result<Self, SkillError> {
+        if let Some(missing) = names.iter().find(|name| !self.skills.contains_key(*name)) {
+            return Err(SkillError::Unknown(missing.clone()));
+        }
+        self.skills.retain(|name, _| names.contains(name));
+        Ok(self)
     }
 
     pub fn names(&self) -> BTreeSet<String> {
