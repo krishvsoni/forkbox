@@ -15,13 +15,12 @@ CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
 
 ## 2. Download
 
-Get these three and check their published checksums:
+Get these two and check their published checksums:
 
 | File | Tested with |
 | --- | --- |
-| [Firecracker release](https://github.com/firecracker-microvm/firecracker/releases) | 1.19.0 |
-| [Alpine minirootfs](https://alpinelinux.org/downloads/) | 3.25.1 |
-| Kernel from [Firecracker's CI bucket](https://github.com/firecracker-microvm/firecracker/blob/main/docs/getting-started.md) | `vmlinux-6.1.155` |
+| [Alpine minirootfs](https://alpinelinux.org/downloads/), x86_64 | 3.25.1 |
+| [Linux source](https://kernel.org) | 6.18.71 |
 
 ## 3. Install
 
@@ -29,13 +28,16 @@ Run as root, on Linux or inside WSL:
 
 ```sh
 bin=target/guest/x86_64-unknown-linux-musl/release
-sh guest/microvm/build.sh <alpine-minirootfs.tar.gz> <vmlinux> $bin/forkbox-guest target/assets
-sh guest/microvm/install.sh /run/forkbox target/assets <firecracker-dir> $bin/forkbox-vmm --memory
+sh guest/microvm/build-kernel.sh <alpine-minirootfs.tar.gz> <linux.tar.xz> target/assets
+sh guest/microvm/build-rootfs.sh <alpine-minirootfs.tar.gz> $bin/forkbox-guest target/assets
+sh guest/microvm/install.sh /run/forkbox target/assets $bin/forkbox-vmm --memory
 ```
 
-`--memory` keeps everything in RAM, so run `install.sh` again after a reboot or `wsl --shutdown`. For a server, install to a disk path without `--memory`, and set `root` under `[isolation.firecracker]` in `harness/policies/default.toml`. That path must allow device nodes.
+The kernel build needs about 4 GB of free memory and is only repeated when `kernel.config` or the kernel version changes.
 
-`forkbox-vmm` runs as root, through `sudo -n` on Linux and `wsl.exe -u root` on Windows. It starts Firecracker through its jailer, which drops to an unprivileged user in a chroot.
+`--memory` keeps everything in RAM, so run `install.sh` again after a reboot or `wsl --shutdown`. For a server, install to a disk path without `--memory`, and set `root` under `[isolation.microvm]` in `harness/policies/default.toml`.
+
+`forkbox-vmm` starts as root, through `sudo -n` on Linux and `wsl.exe -u root` on Windows. The part that runs the machine drops to an unprivileged user before the guest starts.
 
 ## 4. Check
 
@@ -45,7 +47,7 @@ cargo test --workspace
 cargo test -p forkbox-cli --test sandbox -- --ignored
 ```
 
-The last one starts a real microVM, runs the hostile example and asserts that each attack is blocked.
+The engine only builds on Linux, so run its own tests there with `cargo test -p forkbox-hypervisor`. The last command above starts a real microVM, runs the hostile example and asserts that each attack is blocked.
 
 ## Configure
 
