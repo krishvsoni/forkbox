@@ -1,0 +1,64 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94.1"
+publish = false
+
+[workspace.dependencies]
+forkbox-protocol = { path = "crates/protocol" }
+forkbox-core = { path = "crates/core" }
+forkbox-policy = { path = "crates/policy" }
+forkbox-control = { path = "crates/control" }
+forkbox-sandbox = { path = "crates/sandbox" }
+forkbox-egress = { path = "crates/egress" }
+forkbox-artifact = { path = "crates/artifact" }
+forkbox-harness = { path = "crates/harness" }
+
+anthropic = { version = "0.5", features = ["schemars"] }
+anyhow = "1"
+async-trait = "0.1"
+base64 = "0.22"
+clap = { version = "4", features = ["derive"] }
+globset = { version = "0.4", features = ["serde1"] }
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+libc = "0.2"
+percent-encoding = "2"
+rand = "0.9"
+regex = "1"
+regorus = { version = "0.15", default-features = false, features = ["arc"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+rustix = { version = "1", features = ["fs", "mount", "process"] }
+schemars = "1"
+seccompiler = "0.5"
+secrecy = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+subtle = "2"
+tar = { version = "0.4", default-features = false }
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+toml = "0.9"
+url = "2"
+vsock = "0.5"
+walkdir = "2"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+
+[profile.release]
+lto = "thin"
+strip = true
