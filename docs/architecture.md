@@ -54,7 +54,8 @@ flowchart LR
     harness --> sandbox
     control --> policy
     sandbox -. starts .-> vmm
-    vmm -. boots .-> guest
+    vmm --> hypervisor
+    hypervisor -. boots .-> guest
     control <-. vsock .-> guest
     egress <-. vsock .-> guest
 ```
@@ -66,7 +67,7 @@ Solid arrows are Rust dependencies. Dotted arrows cross a process or machine bou
 | Agent loop | `harness` | Model output is a `Proposal`, never an action |
 | Policy gate | `policy` | Only the gate can construct `Approved<T>` |
 | Control daemon | `control` | Accepts only `Approved<T>`, then checks arguments, size, session and deadline again |
-| microVM | `sandbox`, `vmm`, `guest` | `isolation.rego` sets the tier a run needs, and Rust refuses a weaker one before launch |
+| microVM | `sandbox`, `vmm`, `hypervisor`, `guest` | `isolation.rego` sets the tier a run needs, and Rust refuses a weaker one before launch |
 | Commands channel | `protocol::control` | `run_cmd`, `status`, `stop` and nothing else |
 | Web requests channel | `protocol::egress` | The guest has no network interface except loopback |
 | Egress broker | `egress` | Host, method and path allowlist; public addresses only; every redirect re-checked; each request number works once |
@@ -86,11 +87,17 @@ Solid arrows are Rust dependencies. Dotted arrows cross a process or machine bou
 
 **Export happens after the guest is dead.** The workspace is a size and inode capped disk. A second, fresh microVM attaches it read-only and opens one path with `openat2` and `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS`. The host kernel never mounts guest data.
 
-**The privileged part is one small program.** `forkbox-vmm` creates the disk, starts Firecracker through its jailer and bridges vsock to pipes. It takes a sandbox id and numbers, never a path or text from the guest. If its owner disappears, its input closes and the VM is killed. Disks left by a crash are removed by a later launch, once they are older than twice the lifetime.
+**The engine is our own and does one job.** `hypervisor` boots a Linux kernel on KVM with two disks, a random number source and a vsock channel. It has no network card, PCI, ACPI, USB, graphics or device hotplug, so there is no code for hostile guests to attack there. The guest kernel is built from source with the matching minimal configuration. All raw memory access sits in `memory.rs`, where every guest address is bounds-checked. A request that breaks the device protocol stops the machine.
+
+**The host opens every channel.** A guest that tries to open one gets a reset. A guest that ignores flow control is cut off.
+
+**The machine gives up its rights before the guest runs.** It opens KVM, the kernel, the disks and the channel. Then it enters an empty root directory and its own namespaces, takes a user id of its own, and accepts a syscall allowlist whose only `ioctl` is "run this CPU". Any other call kills it.
+
+**The privileged part is one small program.** `forkbox-vmm` creates the disk, starts the machine and bridges vsock to pipes. It takes a sandbox id and numbers, never a path or text from the guest. If its owner disappears, its input closes and the VM is killed. Disks left by a crash are removed by a later launch, once they are older than twice the lifetime.
 
 **Limits hold twice.** The VM size caps the machine. Inside it, a cgroup caps memory and processes for everything that is not init, so hostile code cannot starve init.
 
-**The import carries its length.** Firecracker closes both directions of a vsock connection when the host finishes sending, so end-of-stream cannot mark the end of the archive.
+**The import carries its length.** The guest can tell a complete archive from one that was cut short.
 
 **The guest agent is not dumpable.** It shares a UID with the code it runs, so without this a hostile process could write forged frames to its file descriptors.
 
@@ -104,7 +111,9 @@ Solid arrows are Rust dependencies. Dotted arrows cross a process or machine bou
 
 - The microVM has been tested on WSL2 only, where KVM is nested.
 - The guest syscall filter is a list of forbidden calls, not the allowlist of part 3.
-- Firecracker runs without a host cgroup, so host CPU is limited only by the number of virtual CPUs.
+- The engine is new and has had no outside security review. A flaw in it or in KVM would weaken the wall, which is why the network, key and patch checks sit outside the VM.
+- The engine runs on x86-64 only.
+- The machine runs without a host cgroup, so host CPU is limited only by the number of virtual CPUs.
 - The secret scan matches known shapes. Encoding a secret defeats it. Keeping secrets out of the sandbox is the real control.
 - Protected paths cover known CI and build files. A patch can still change code that CI runs, which is why it is delivered as untrusted.
 - Bodies are buffered: 1 MiB per request, 32 MiB per response.
@@ -115,7 +124,7 @@ The design has eight parts. The overview above is the first, and it is complete.
 
 | Part | Already here | Still to build |
 | --- | --- | --- |
-| 2 Isolation tiers | Tier type, fail-closed check, Firecracker driver | Drivers for gVisor and macOS |
+| 2 Isolation tiers | Tier type, fail-closed check, microVM engine | Drivers for gVisor and macOS |
 | 3 Hardening | Non-root, no capabilities, no-new-privileges, memory, pid, fd and time limits | Allowlist seccomp profile, denial signals from the guest |
 | 4 Export | All five steps | Archive extraction inside the guest, wider scan |
 | 5 Egress | All five proxy steps, offline test phase | Streaming bodies, TLS termination for tools that need it |
