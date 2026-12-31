@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use forkbox_artifact::ArtifactPolicy;
 use forkbox_egress::EgressPolicy;
 use forkbox_policy::{CommandPolicy, CommandProposal};
-use forkbox_sandbox::{FirecrackerSettings, ResourceLimits};
+use forkbox_sandbox::{MicroVmSettings, ResourceLimits};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use thiserror::Error;
@@ -41,7 +41,7 @@ pub struct Config {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Isolation {
-    pub firecracker: FirecrackerSettings,
+    pub microvm: MicroVmSettings,
 }
 
 #[derive(Debug, Clone, Deserialize)]
