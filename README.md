@@ -86,4 +86,4 @@ The agent proposes, fixed rules decide, and a separate machine does the work. [R
 
 ## License
 
-[MIT](LICENSE.md) © 2027 [Krish Soni](https://krishsoni.co). Bundled OWASP cheat sheets are [CC BY-SA 4.0](harness/skills/security-fix/references/owasp/NOTICE).
+[MIT](LICENSE.md), © 2027 [Krish Soni](https://krishsoni.co). The bundled OWASP cheat sheets keep their own license, [CC BY-SA 4.0](harness/skills/security-fix/references/owasp/NOTICE).
