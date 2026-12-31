@@ -1,0 +1,26 @@
+[package]
+name = "forkbox-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+forkbox-core.workspace = true
+forkbox-harness.workspace = true
+forkbox-egress.workspace = true
+forkbox-policy.workspace = true
+forkbox-sandbox.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[[bin]]
+name = "forkbox"
+path = "src/main.rs"
