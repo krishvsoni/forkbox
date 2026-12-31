@@ -1,0 +1,22 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get install --yes squashfs-tools
+      - run: sudo sh release/build.sh cache out
+      - run: tar xf out/forkbox-linux-x86_64.tar.gz -C "$RUNNER_TEMP"
+      - run: sudo "$RUNNER_TEMP/forkbox/install.sh"
+      - run: sh release/check.sh
+      - run: gh release create "$GITHUB_REF_NAME" out/forkbox-linux-x86_64.tar.gz out/forkbox-linux-x86_64.tar.gz.sha256 --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
