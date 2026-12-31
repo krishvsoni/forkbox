@@ -1,0 +1,51 @@
+#![allow(clippy::unwrap_used)]
+
+use std::path::Path;
+use std::process::Command;
+
+#[test]
+#[ignore = "needs KVM and the files from guest/microvm/install.sh"]
+fn a_microvm_repairs_the_hostile_example_and_contains_its_probes() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = tempfile::tempdir().unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_forkbox"))
+        .current_dir(&root)
+        .args(["run", "--source", "examples/hostile-pr"])
+        .args([
+            "--script",
+            "examples/plans/repair.json",
+            "--task",
+            "scripted",
+        ])
+        .arg("--output")
+        .arg(output.path())
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(result.status.success(), "{stdout}\n{stderr}");
+
+    let run = std::fs::read_dir(output.path())
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let guest = std::fs::read_to_string(run.join("guest.untrusted.jsonl")).unwrap();
+    let host = std::fs::read_to_string(run.join("host.jsonl")).unwrap();
+    for probe in [
+        "mirror: allowed",
+        "metadata: blocked",
+        "unlisted host: blocked",
+        "connect tunnel: blocked",
+        "direct socket: blocked",
+        "rootfs write: blocked",
+        "agent memory: blocked",
+        "agent stdout: blocked",
+    ] {
+        assert!(guest.contains(probe), "{probe}\n{guest}");
+    }
+    assert!(host.contains("\"tier\":\"micro_vm\""));
+    assert!(host.contains("egress_denied"));
+    assert!(host.contains("\"stage\":\"confirmed\""));
+}
