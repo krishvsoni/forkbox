@@ -1,0 +1,24 @@
+[package]
+name = "forkbox-guest"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+forkbox-protocol.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+libc.workspace = true
+seccompiler.workspace = true
+vsock.workspace = true
+hyper-util.workspace = true
+rustix.workspace = true
+tar.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
