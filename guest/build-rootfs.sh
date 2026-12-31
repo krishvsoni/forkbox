@@ -15,7 +15,8 @@ trap 'rm -rf "$work"' EXIT
 
 tar -xzf "$base" -C "$work"
 cp /etc/resolv.conf "$work/etc/resolv.conf"
-chroot "$work" /sbin/apk add --no-cache --quiet nodejs npm git
+chroot "$work" /sbin/apk add --no-cache --quiet nodejs npm git \
+  python3 py3-openpyxl poppler-utils sqlite file
 chroot "$work" /sbin/apk del --quiet apk-tools
 rm -rf "$work/etc/resolv.conf" "$work/var/cache/apk"
 
