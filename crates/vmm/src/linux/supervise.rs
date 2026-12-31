@@ -9,10 +9,10 @@ use tokio::io::AsyncReadExt;
 use tokio::process::Child;
 use tokio::time::{Instant, sleep, timeout};
 
-use super::Role;
 use super::bridge::connect;
-use super::layout::Layout;
-use super::machine::{Shape, boot};
+use super::layout::{Layout, parse_id};
+use super::machine::{Shape, prepare, spawn};
+use super::{MACHINE, Role};
 
 const BOOT_DEADLINE: Duration = Duration::from_secs(20);
 const EXIT_DEADLINE: Duration = Duration::from_secs(10);
@@ -22,7 +22,8 @@ pub(crate) async fn run(layout: &Layout, role: Role, shape: &Shape) -> anyhow::R
     if role == Role::Sandbox {
         remove_abandoned(layout, Duration::from_secs(shape.lifetime_secs) * 2)?;
     }
-    let mut machine = boot(layout, role, shape).await?;
+    prepare(layout, role, shape).await?;
+    let mut machine = spawn()?;
     let result = async {
         wait_until_ready(layout, role, &mut machine).await?;
         println!("{HELPER_READY}");
@@ -43,10 +44,7 @@ pub(crate) async fn run(layout: &Layout, role: Role, shape: &Shape) -> anyhow::R
 pub(crate) async fn destroy(layout: &Layout) -> anyhow::Result<()> {
     let deadline = Instant::now() + EXIT_DEADLINE;
     loop {
-        let machines = [Role::Sandbox, Role::Export]
-            .into_iter()
-            .flat_map(|role| processes(&layout.machine_id(role)))
-            .collect::<Vec<_>>();
+        let machines = processes(layout.id());
         if machines.is_empty() {
             break;
         }
@@ -68,14 +66,15 @@ pub(crate) async fn destroy(layout: &Layout) -> anyhow::Result<()> {
 }
 
 fn remove_abandoned(layout: &Layout, age: Duration) -> anyhow::Result<()> {
-    let Ok(sandboxes) = fs::read_dir(layout.root_of_sandboxes()) else {
-        return Ok(());
-    };
-    for sandbox in sandboxes.flatten() {
-        let created = sandbox.metadata().and_then(|metadata| metadata.modified());
+    let entries = [layout.root_of_sandboxes(), layout.jail_base()]
+        .into_iter()
+        .filter_map(|directory| fs::read_dir(directory).ok())
+        .flat_map(Iterator::flatten);
+    for entry in entries {
+        let created = entry.metadata().and_then(|metadata| metadata.modified());
         let expired = created.is_ok_and(|time| time.elapsed().is_ok_and(|elapsed| elapsed > age));
         if expired {
-            let path = sandbox.path();
+            let path = entry.path();
             fs::remove_dir_all(&path)
                 .with_context(|| format!("cannot remove {}", path.display()))?;
         }
@@ -106,7 +105,7 @@ async fn owner_is_gone() {
     while matches!(stdin.read(&mut ignored).await, Ok(read) if read > 0) {}
 }
 
-fn processes(machine_id: &str) -> Vec<Pid> {
+fn processes(sandbox: &str) -> Vec<Pid> {
     let Ok(entries) = fs::read_dir("/proc") else {
         return Vec::new();
     };
@@ -114,17 +113,22 @@ fn processes(machine_id: &str) -> Vec<Pid> {
         .flatten()
         .filter_map(|entry| {
             let pid = Pid::from_raw(entry.file_name().to_str()?.parse().ok()?)?;
-            runs_machine(&entry.path(), machine_id).then_some(pid)
+            runs_machine(&entry.path(), sandbox).then_some(pid)
         })
         .collect()
 }
 
-fn runs_machine(process: &Path, machine_id: &str) -> bool {
+fn runs_machine(process: &Path, sandbox: &str) -> bool {
     let Ok(command) = fs::read(process.join("cmdline")) else {
         return false;
     };
-    let mut args = command.split(|byte| *byte == 0);
-    args.next()
-        .is_some_and(|program| program.ends_with(b"firecracker") || program.ends_with(b"jailer"))
-        && args.any(|arg| arg == machine_id.as_bytes())
+    let arguments: Vec<&[u8]> = command.split(|byte| *byte == 0).collect();
+    let is_ours = |argument: &&[u8]| {
+        parse_id(&String::from_utf8_lossy(argument)).is_ok_and(|id| id == sandbox)
+    };
+    arguments
+        .first()
+        .is_some_and(|program| program.ends_with(b"forkbox-vmm"))
+        && arguments.contains(&MACHINE.as_bytes())
+        && arguments.iter().any(is_ours)
 }
