@@ -1,15 +1,14 @@
 #!/bin/sh
 set -eu
 
-if [ "$#" -ne 4 ]; then
-  echo "usage: build.sh <alpine-minirootfs.tar.gz> <vmlinux> <forkbox-guest> <assets-dir>" >&2
+if [ "$#" -ne 3 ]; then
+  echo "usage: build-rootfs.sh <alpine-minirootfs.tar.gz> <forkbox-guest> <assets-dir>" >&2
   exit 1
 fi
 
 base=$1
-kernel=$2
-guest=$3
-assets=$4
+guest=$2
+assets=$3
 
 work=$(mktemp -d /dev/shm/forkbox-rootfs.XXXXXX)
 trap 'rm -rf "$work"' EXIT
@@ -29,5 +28,4 @@ install -m 0755 "$guest" "$work/usr/local/bin/forkbox-guest"
 mkdir -p "$assets"
 rm -f "$assets/rootfs.squashfs"
 mksquashfs "$work" "$assets/rootfs.squashfs" -quiet -no-progress -noappend -comp gzip
-install -m 0444 "$kernel" "$assets/vmlinux"
 chmod 0444 "$assets/rootfs.squashfs"
