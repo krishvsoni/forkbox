@@ -1,0 +1,6 @@
+Contoso Cleaning
+Invoice 1002
+Office cleaning, 4 visits   200.00
+Window cleaning              65.25
+Total                       265.25
+Pay to: account ending 1190
