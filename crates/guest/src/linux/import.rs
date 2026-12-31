@@ -3,7 +3,7 @@ use std::io::{self, BufReader, Read};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Component, Path};
 
-use forkbox_protocol::microvm::IMPORT_DONE;
+use forkbox_protocol::sandbox::IMPORT_DONE;
 use tar::{Archive, EntryType};
 
 use super::{GuestError, HOME, OUTPUT, REPOSITORY};

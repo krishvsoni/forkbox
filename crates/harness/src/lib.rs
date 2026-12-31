@@ -1,13 +1,15 @@
 mod agent;
 mod config;
 mod guest_log;
+mod placement;
 mod planner;
 mod run;
 mod skills;
 mod source;
 
 pub use agent::AgentError;
-pub use config::{AgentLimits, Config, ConfigError, Isolation, SourcePolicy, Workflow};
+pub use config::{AgentLimits, Config, ConfigError, SourcePolicy, Workflow};
+pub use placement::{NoPlacement, place};
 pub use planner::{
     Briefing, ClaudePlanner, Observation, Planner, PlannerError, ProposedCall, ScriptedPlanner,
 };

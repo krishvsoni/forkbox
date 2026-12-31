@@ -6,12 +6,12 @@ use std::future::{Future, pending, ready};
 use std::sync::Arc;
 
 use forkbox_core::identity::TenantId;
-use forkbox_core::isolation::IsolationTier;
+use forkbox_core::isolation::{IsolationTier, Trust};
 use forkbox_harness::{
     Backends, Config, RunError, RunPlan, RunReport, ScriptedPlanner, SkillLibrary, Verdict,
     Workflow, execute,
 };
-use forkbox_policy::{IsolationDenial, IsolationPolicy};
+use forkbox_policy::IsolationPolicy;
 use forkbox_protocol::control::CommandOutput;
 use support::{FakeDriver, NoUpstream, NoVault, harness_root};
 
@@ -21,6 +21,8 @@ const PATCH: &str = "diff --git a/src/a.js b/src/a.js\nindex 1..2 100644\n--- a/
 struct Lab {
     directory: tempfile::TempDir,
     driver: FakeDriver,
+    others: Vec<FakeDriver>,
+    trust: Trust,
 }
 
 impl Lab {
@@ -31,6 +33,8 @@ impl Lab {
         Self {
             directory,
             driver: FakeDriver::new(artifact),
+            others: Vec::new(),
+            trust: Trust::Hostile,
         }
     }
 
@@ -48,7 +52,8 @@ impl Lab {
             config: Config::load(&root.join("policies/default.toml")).unwrap(),
             workflow: Workflow::load(&root.join("workflows/patch.toml")).unwrap(),
             skills: SkillLibrary::load(&root.join("skills")).unwrap(),
-            tenant: TenantId::parse("t1").unwrap(),
+            tenant: TenantId::parse("local").unwrap(),
+            trust: self.trust,
             source: self.directory.path().join("source"),
             isolation: IsolationPolicy::parse(
                 "isolation.rego",
@@ -59,7 +64,10 @@ impl Lab {
         };
         let mut planner = ScriptedPlanner::parse(script).unwrap();
         let backends = Backends {
-            driver: &self.driver,
+            drivers: std::iter::once(&self.driver)
+                .chain(&self.others)
+                .map(|driver| driver as _)
+                .collect(),
             planner: &mut planner,
             vault: Arc::new(NoVault),
             upstream: Arc::new(NoUpstream),
@@ -166,15 +174,54 @@ async fn protected_files_are_rejected_after_a_clean_teardown() {
     assert_eq!(lab.stages().last().unwrap(), "confirmed");
 }
 
+fn container() -> FakeDriver {
+    let mut driver = FakeDriver::new(PATCH);
+    driver.tier = IsolationTier::Container;
+    driver
+}
+
 #[tokio::test]
-async fn refuses_a_driver_below_the_required_tier() {
+async fn hostile_code_never_falls_back_to_a_weaker_tier() {
     let mut lab = Lab::new(PATCH);
-    lab.driver.tier = IsolationTier::SharedKernel;
-    assert!(matches!(
-        lab.run("[]").await,
-        Err(RunError::Isolation(IsolationDenial::TooWeak { .. }))
-    ));
+    lab.driver.usable = false;
+    lab.others.push(container());
+    for trust in [Trust::Hostile, Trust::Untrusted] {
+        lab.trust = trust;
+        let error = lab.run("[]").await.unwrap_err();
+        assert!(matches!(error, RunError::Placement(_)), "{error}");
+        assert!(error.to_string().contains("container is too weak"));
+    }
+    assert!(lab.driver.calls().is_empty() && lab.others[0].calls().is_empty());
+}
+
+#[tokio::test]
+async fn trusted_code_gets_the_lightest_usable_tier() {
+    let mut lab = Lab::new(PATCH);
+    lab.trust = Trust::Trusted;
+    lab.others.push(container());
+    let report = lab.run("[]").await.unwrap();
+    assert_eq!(report.tier, IsolationTier::Container);
     assert!(lab.driver.calls().is_empty());
+
+    let mut lab = Lab::new(PATCH);
+    lab.trust = Trust::Trusted;
+    lab.others.push(container());
+    lab.others[0].usable = false;
+    let report = lab.run("[]").await.unwrap();
+    assert_eq!(report.tier, IsolationTier::MicroVm);
+}
+
+#[tokio::test]
+async fn untrusted_code_gets_a_micro_vm_when_no_user_space_kernel_exists() {
+    let mut lab = Lab::new(PATCH);
+    lab.trust = Trust::Untrusted;
+    lab.others.push(container());
+    let report = lab.run("[]").await.unwrap();
+    assert_eq!(report.tier, IsolationTier::MicroVm);
+    assert!(
+        lab.record("host.jsonl")
+            .contains("\"required_tier\":\"user_space_kernel\"")
+    );
 }
 
 #[tokio::test]

@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use anyhow::{Context, bail};
-use forkbox_protocol::microvm::IMPORT_PORT;
+use forkbox_protocol::sandbox::IMPORT_PORT;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, copy};
 use tokio::net::UnixStream;
 use tokio::net::unix::OwnedReadHalf;

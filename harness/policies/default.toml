@@ -1,4 +1,4 @@
-[isolation.microvm]
+[isolation]
 root = "/run/forkbox"
 linux_launcher = ["sudo", "-n"]
 windows_launcher = ["wsl.exe", "-d", "Ubuntu", "-u", "root", "--exec"]

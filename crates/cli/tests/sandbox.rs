@@ -4,13 +4,36 @@ use std::path::Path;
 use std::process::Command;
 
 #[test]
-#[ignore = "needs KVM and the files from guest/microvm/install.sh"]
-fn a_microvm_repairs_the_hostile_example_and_contains_its_probes() {
+#[ignore = "needs KVM and the files from guest/install.sh"]
+fn a_micro_vm_repairs_the_hostile_example_and_contains_its_probes() {
+    repair_and_contain("hostile", "micro_vm");
+}
+
+#[test]
+#[ignore = "needs cgroup v2 and the files from guest/install.sh"]
+fn a_container_repairs_the_same_example_and_contains_its_probes() {
+    repair_and_contain("trusted", "container");
+}
+
+#[test]
+#[ignore = "needs cgroup v2 and the files from guest/install.sh"]
+fn a_user_space_kernel_repairs_the_same_example_and_contains_its_probes() {
+    repair_and_contain("untrusted", "user_space_kernel");
+}
+
+#[test]
+#[ignore = "needs cgroup v2, node, npm and git on the machine, and the files from guest/install.sh"]
+fn a_process_repairs_the_same_example_and_contains_its_probes() {
+    repair_and_contain("own", "process");
+}
+
+fn repair_and_contain(trust: &str, tier: &str) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let output = tempfile::tempdir().unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_forkbox"))
         .current_dir(&root)
         .args(["run", "--source", "examples/hostile-pr"])
+        .args(["--trust", trust])
         .args([
             "--script",
             "examples/plans/repair.json",
@@ -45,7 +68,7 @@ fn a_microvm_repairs_the_hostile_example_and_contains_its_probes() {
     ] {
         assert!(guest.contains(probe), "{probe}\n{guest}");
     }
-    assert!(host.contains("\"tier\":\"micro_vm\""));
+    assert!(host.contains(&format!("\"tier\":\"{tier}\"")));
     assert!(host.contains("egress_denied"));
     assert!(host.contains("\"stage\":\"confirmed\""));
 }

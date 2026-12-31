@@ -1,4 +1,5 @@
 mod options;
+mod tiers;
 
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -12,7 +13,7 @@ use forkbox_harness::{
     SkillLibrary, Verdict, Workflow, execute,
 };
 use forkbox_policy::IsolationPolicy;
-use forkbox_sandbox::MicroVmDriver;
+use forkbox_sandbox::{IsolationDriver, LocalDriver, LocalSettings, Wall};
 
 use options::{Cli, Command, RunOptions};
 
@@ -20,7 +21,10 @@ const OPERATOR: &str = "local";
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    let Command::Run(options) = Cli::parse().command;
+    let options = match Cli::parse().command {
+        Command::Run(options) => options,
+        Command::Tiers(options) => return tiers::show(&options).await,
+    };
     match run(options).await {
         Ok(report) => {
             print(&report);
@@ -47,7 +51,7 @@ async fn run(options: RunOptions) -> anyhow::Result<RunReport> {
     let workflow = Workflow::load(&options.harness.join("workflows").join(workflow))?;
     let skills = SkillLibrary::load(&options.harness.join("skills"))?;
     let vault = EnvVault::load(&config.credentials)?;
-    let driver = MicroVmDriver::new(config.isolation.microvm.clone());
+    let drivers = local_drivers(&config.isolation);
 
     let mut planner: Box<dyn Planner> = match &options.script {
         Some(path) => {
@@ -65,12 +69,16 @@ async fn run(options: RunOptions) -> anyhow::Result<RunReport> {
         workflow,
         skills,
         tenant: TenantId::parse(OPERATOR)?,
+        trust: options.trust.into(),
         source: options.source,
         isolation,
         output_root: options.output,
     };
     let backends = Backends {
-        driver: &driver,
+        drivers: drivers
+            .iter()
+            .map(|driver| driver as &dyn IsolationDriver)
+            .collect(),
         planner: planner.as_mut(),
         vault: Arc::new(vault),
         upstream: Arc::new(HttpsUpstream::new()?),
@@ -83,8 +91,13 @@ async fn run(options: RunOptions) -> anyhow::Result<RunReport> {
     Ok(execute(&plan, backends, interrupt).await?)
 }
 
+fn local_drivers(settings: &LocalSettings) -> [LocalDriver; 4] {
+    Wall::ALL.map(|wall| LocalDriver::new(settings, wall))
+}
+
 fn print(report: &RunReport) {
     println!("run       {}", report.run);
+    println!("isolation {}", report.tier);
     println!("records   {}", report.directory.display());
     for check in &report.verification {
         let result = if check.passed { "passed" } else { "FAILED" };

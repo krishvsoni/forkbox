@@ -25,6 +25,7 @@ pub struct FakeDriver {
     pub artifact: Vec<u8>,
     pub calls: Arc<Mutex<Vec<String>>>,
     pub leaks: bool,
+    pub usable: bool,
 }
 
 struct FakeSandbox {
@@ -44,6 +45,7 @@ impl FakeDriver {
             artifact: artifact.as_bytes().to_vec(),
             calls: Arc::default(),
             leaks: false,
+            usable: true,
         }
     }
 
@@ -60,6 +62,14 @@ impl FakeDriver {
 impl IsolationDriver for FakeDriver {
     fn tier(&self) -> IsolationTier {
         self.tier
+    }
+
+    async fn probe(&self) -> Result<(), SandboxError> {
+        if self.usable {
+            Ok(())
+        } else {
+            Err(SandboxError::Timeout("probe"))
+        }
     }
 
     async fn launch(

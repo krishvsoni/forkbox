@@ -1,12 +1,13 @@
 use std::path::PathBuf;
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use forkbox_core::isolation::Trust;
 
 #[derive(Parser)]
 #[command(
     name = "forkbox",
     version,
-    about = "Run coding agents behind a layered containment boundary"
+    about = "Run AI agents on things you do not trust, in a disposable sandbox"
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -17,6 +18,8 @@ pub struct Cli {
 pub enum Command {
     #[command(about = "Run one agent task in one disposable sandbox")]
     Run(RunOptions),
+    #[command(about = "Compare the isolation tiers and show which ones work here")]
+    Tiers(TierOptions),
 }
 
 #[derive(Args)]
@@ -25,11 +28,18 @@ pub struct RunOptions {
     pub source: PathBuf,
     #[arg(long, help = "What the agent should do")]
     pub task: String,
+    #[arg(
+        long,
+        value_enum,
+        default_value = "hostile",
+        help = "How far you trust the code; the policy turns this into an isolation tier"
+    )]
+    pub trust: TrustLevel,
     #[arg(long, default_value = "patch")]
     pub workflow: String,
     #[arg(
         long,
-        default_value = "harness",
+        default_value_os_t = harness(),
         help = "Folder with policies, workflows and skills"
     )]
     pub harness: PathBuf,
@@ -37,4 +47,42 @@ pub struct RunOptions {
     pub output: PathBuf,
     #[arg(long, help = "Replay a JSON plan instead of calling Claude")]
     pub script: Option<PathBuf>,
+}
+
+#[derive(Args)]
+pub struct TierOptions {
+    #[arg(long, default_value_os_t = harness(), help = "Folder with the policies")]
+    pub harness: PathBuf,
+}
+
+fn harness() -> PathBuf {
+    std::env::current_exe()
+        .and_then(std::fs::canonicalize)
+        .ok()
+        .and_then(|program| Some(program.parent()?.parent()?.join("harness")))
+        .filter(|installed| installed.is_dir())
+        .unwrap_or_else(|| "harness".into())
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum TrustLevel {
+    #[value(help = "Your own code, run with the programs installed on this machine")]
+    Own,
+    #[value(help = "Code you vouch for")]
+    Trusted,
+    #[value(help = "Code from outside that you do not expect to attack you")]
+    Untrusted,
+    #[value(help = "Code that may try to break out")]
+    Hostile,
+}
+
+impl From<TrustLevel> for Trust {
+    fn from(level: TrustLevel) -> Self {
+        match level {
+            TrustLevel::Own => Self::Own,
+            TrustLevel::Trusted => Self::Trusted,
+            TrustLevel::Untrusted => Self::Untrusted,
+            TrustLevel::Hostile => Self::Hostile,
+        }
+    }
 }

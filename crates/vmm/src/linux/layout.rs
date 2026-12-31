@@ -1,6 +1,9 @@
 use std::path::{Path, PathBuf};
 
+use anyhow::bail;
+
 use super::Role;
+use super::cgroup::Cgroup;
 
 const JAIL_USER_BASE: u32 = 200_000;
 
@@ -26,6 +29,18 @@ impl Layout {
 
     pub(crate) fn asset(&self, name: &str) -> PathBuf {
         self.root.join("assets").join(name)
+    }
+
+    pub(crate) fn require_asset(&self, name: &str) -> anyhow::Result<()> {
+        let path = self.asset(name);
+        if !path.is_file() {
+            bail!("{} is missing", path.display());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn cgroup(&self, role: Role) -> Cgroup {
+        Cgroup::new(&self.machine_id(role))
     }
 
     pub(crate) fn id(&self) -> &str {
@@ -66,6 +81,10 @@ impl Layout {
 
     pub(crate) fn socket(&self, role: Role) -> PathBuf {
         self.jail(role).join("v.sock")
+    }
+
+    pub(crate) fn device(&self, role: Role) -> PathBuf {
+        self.jail(role).join("device.sock")
     }
 
     pub(crate) fn jail_user(&self) -> u32 {

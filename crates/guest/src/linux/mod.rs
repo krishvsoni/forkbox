@@ -1,4 +1,5 @@
 mod confine;
+mod container;
 mod control;
 mod egress;
 mod exec;
@@ -6,7 +7,7 @@ mod export;
 mod import;
 mod init;
 
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 
 use forkbox_protocol::frame::FrameError;
 use thiserror::Error;
@@ -49,6 +50,10 @@ pub(crate) fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn agent() -> std::io::Result<Command> {
+    std::env::current_exe().map(Command::new)
 }
 
 fn run(args: &[&str]) -> Result<(), GuestError> {
