@@ -4,7 +4,7 @@
 
 **A safe place for AI agents to touch things you don't trust.**
 
-Code today. Browsers, documents and data next.
+Code, documents and private data today. Browsers and databases next.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE.md)
 [![Built with Rust](https://img.shields.io/badge/built%20with-Rust-b7410e.svg)](Cargo.toml)
@@ -22,7 +22,7 @@ forkbox gives every agent run its own throwaway virtual machine. The agent works
 $ forkbox run --source ./suspicious-pr --task "Fix the rounding bug in toCents"
 
 verify    npm test passed
-patch     patch.untrusted.diff (untrusted, review before applying)
+result    patch.untrusted.diff (untrusted, review before using)
 files     src/amount.js
 agent     "toCents rounded down; it now rounds to the nearest cent"
 ```
@@ -30,18 +30,20 @@ agent     "toCents rounded down; it now rounds to the nearest cent"
 ## Features
 
 - **A real wall.** Every run gets its own virtual machine and Linux kernel, deleted afterwards.
+- **The right wall.** Four strengths, from a filtered process to a full VM. You say how far you trust the code. [Compare](docs/isolation.md)
 - **Keys stay out.** forkbox adds them on your side, as a request leaves.
 - **No open network.** Only the hosts you allow, and tests run offline.
 - **Rules, not promises.** Fixed policy checks every command. The model cannot change it.
-- **One checked result.** You get a patch that cannot touch CI, build or hook files.
+- **One checked result.** A patch, a report or a table, in a strict format that cannot act when you open it.
 - **A log you can trust.** Every decision is recorded outside the sandbox.
 
 ## Quick start
 
-You need Linux with KVM, or Windows with WSL2. [Set it up once](docs/setup.md), then watch a malicious install script fail. No API key needed:
+You need Linux with KVM, or Windows with WSL2. [Set it up once](docs/setup.md), then watch a malicious install script and an invoice with hidden instructions fail. No API key needed:
 
 ```sh
 forkbox run --source examples/hostile-pr --task demo --script examples/plans/repair.json
+forkbox run --source examples/invoices --workflow documents --task demo --script examples/plans/documents.json
 ```
 
 Run Claude on your own repository:
@@ -63,22 +65,27 @@ The agent proposes, fixed rules decide, and a separate machine does the work. [R
 | --- | --- | --- |
 | **Code** | Builds, tests and fixes pull requests from strangers | Works today |
 | **Web browsing** | Visits unknown pages, and rolls back when one turns bad | Planned |
-| **Finance and legal files** | Reads invoices and contracts that may hide instructions | Planned |
-| **Security triage** | Opens suspicious attachments and links, and records what they do | Planned |
-| **Private data** | Analyses sensitive records and returns only the summary | Planned |
+| **Finance and legal files** | Reads invoices and contracts that may hide instructions | Works today |
+| **Security triage** | Inspects suspicious messages and attachments without running them | Works today |
+| **Private data** | Analyses sensitive records and returns only group totals | Early, [read the limits](docs/use-cases.md#limits-to-know) |
 | **What-if tests** | Tries several pricing rules or migrations from one starting point | Planned |
 | **Support and refunds** | Looks up orders freely, but needs approval to change one | Planned |
+
+[Try each one](docs/use-cases.md)
 
 ## Roadmap
 
 - [x] Own virtual machine engine
-- [x] Command policy, network allowlist and patch checks
-- [x] JavaScript projects
+- [x] Isolation tiers: process, container, user-space kernel and virtual machine
+- [x] Command policy, network allowlist and result checks
+- [x] JavaScript projects, documents, message triage and private data
+- [x] One-command install on Linux
 - [ ] Fast start from snapshots
 - [ ] `fork()`: try many ideas from one starting point, keep the best
 - [ ] `rollback()`: return to the last good state
 - [ ] Tool permissions that change with each step, with human approval
-- [ ] Browsers, documents and databases
+- [ ] Browsers and databases
+- [ ] macOS
 - [ ] More languages
 
 > [!WARNING]
