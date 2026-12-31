@@ -6,18 +6,18 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Duration;
 
-use forkbox_protocol::microvm::{
-    CONTROL_PORT, EGRESS_PORT, EXPORT_MODE, EXPORT_PORT, IMPORT_PORT, MEMORY_VARIABLE,
-    MODE_VARIABLE, OPEN_FILES_VARIABLE, PIDS_VARIABLE, SANDBOX_MODE, TMP_VARIABLE,
+use forkbox_protocol::sandbox::{
+    CONTAINER_WALL, CONTROL_PORT, DISK_VARIABLE, EGRESS_PORT, EXPORT_MODE, EXPORT_PORT,
+    IMPORT_PORT, MEMORY_VARIABLE, MODE_VARIABLE, OPEN_FILES_VARIABLE, PIDS_VARIABLE, SANDBOX_MODE,
+    TMP_VARIABLE, WALL_VARIABLE,
 };
 use rustix::io::Errno;
 use rustix::mount::{MountFlags, mount};
 use rustix::process::{Resource, Rlimit, WaitOptions, setrlimit, wait};
 use vsock::{VMADDR_CID_ANY, VMADDR_CID_HOST, VsockListener, VsockStream};
 
-use super::{GuestError, WORKSPACE};
+use super::{GuestError, WORKSPACE, agent, container};
 
-const AGENT: &str = "/usr/local/bin/forkbox-guest";
 const AGENT_USER: u32 = 10001;
 const CGROUP: &str = "/cgroup";
 const AGENT_CGROUP: &str = "/cgroup/agent";
@@ -25,6 +25,33 @@ const KERNEL_RESERVE_MIB: u64 = 256;
 const REAP_INTERVAL: Duration = Duration::from_millis(50);
 
 pub(super) fn boot() -> Result<(), GuestError> {
+    let mode = std::env::var(MODE_VARIABLE).map_err(|_| GuestError::Usage)?;
+    let services: &'static [(u32, &str)] = match mode.as_str() {
+        SANDBOX_MODE => &[
+            (IMPORT_PORT, "import"),
+            (EGRESS_PORT, "egress"),
+            (CONTROL_PORT, "control"),
+        ],
+        EXPORT_MODE => &[(EXPORT_PORT, "export")],
+        _ => return Err(GuestError::Usage),
+    };
+    if std::env::var(WALL_VARIABLE).is_ok_and(|wall| wall == CONTAINER_WALL) {
+        container::serve(services)?;
+    } else {
+        prepare_machine(&mode)?;
+        for (port, role) in services {
+            let listener = VsockListener::bind_with_cid_port(VMADDR_CID_ANY, *port)?;
+            thread::spawn(move || serve(&listener, role));
+        }
+    }
+    loop {
+        if !matches!(wait(WaitOptions::empty()), Ok(Some(_))) {
+            thread::sleep(REAP_INTERVAL);
+        }
+    }
+}
+
+fn prepare_machine(mode: &str) -> Result<(), GuestError> {
     let safe = MountFlags::NOSUID | MountFlags::NODEV;
     attach(
         "proc",
@@ -40,46 +67,26 @@ pub(super) fn boot() -> Result<(), GuestError> {
     let tmp = format!("size={}m,mode=1777", number(TMP_VARIABLE)?);
     attach("tmp", "/tmp", "tmpfs", safe | MountFlags::NOEXEC, &tmp)?;
     limit_resources()?;
-
-    let mode = std::env::var(MODE_VARIABLE).map_err(|_| GuestError::Usage)?;
-    let services: &[(u32, &str)] = match mode.as_str() {
-        SANDBOX_MODE => {
-            attach("/dev/vdb", WORKSPACE, "ext4", safe, "")?;
-            if !Command::new("/sbin/ip")
-                .args(["link", "set", "lo", "up"])
-                .status()?
-                .success()
-            {
-                return Err(GuestError::Boot("cannot start loopback"));
-            }
-            &[
-                (IMPORT_PORT, "import"),
-                (EGRESS_PORT, "egress"),
-                (CONTROL_PORT, "control"),
-            ]
-        }
-        EXPORT_MODE => {
-            let flags = safe | MountFlags::NOEXEC | MountFlags::RDONLY;
-            attach("/dev/vdb", WORKSPACE, "ext4", flags, "")?;
-            &[(EXPORT_PORT, "export")]
-        }
-        _ => return Err(GuestError::Usage),
-    };
-    for (port, agent) in services {
-        let listener = VsockListener::bind_with_cid_port(VMADDR_CID_ANY, *port)?;
-        thread::spawn(move || serve(&listener, agent));
+    let disk = std::env::var(DISK_VARIABLE).map_err(|_| GuestError::Usage)?;
+    if mode == EXPORT_MODE {
+        let flags = safe | MountFlags::NOEXEC | MountFlags::RDONLY;
+        attach(&disk, WORKSPACE, "ext4", flags, "")?;
+        return Ok(());
     }
-    loop {
-        if !matches!(wait(WaitOptions::empty()), Ok(Some(_))) {
-            thread::sleep(REAP_INTERVAL);
-        }
+    attach(&disk, WORKSPACE, "ext4", safe, "")?;
+    let loopback = Command::new("/sbin/ip")
+        .args(["link", "set", "lo", "up"])
+        .status()?;
+    if !loopback.success() {
+        return Err(GuestError::Boot("cannot start loopback"));
     }
+    Ok(())
 }
 
-pub(super) fn enter(agent: &str) -> Result<(), GuestError> {
+pub(super) fn enter(role: &str) -> Result<(), GuestError> {
     fs::write(format!("{AGENT_CGROUP}/cgroup.procs"), "0")?;
-    let error = Command::new(AGENT)
-        .arg(agent)
+    let error = agent()?
+        .arg(role)
         .env_clear()
         .current_dir("/")
         .gid(AGENT_USER)
@@ -88,22 +95,22 @@ pub(super) fn enter(agent: &str) -> Result<(), GuestError> {
     Err(error.into())
 }
 
-fn serve(listener: &VsockListener, agent: &str) {
+fn serve(listener: &VsockListener, role: &str) {
     for stream in listener.incoming().flatten() {
         let from_host = stream
             .peer_addr()
             .is_ok_and(|address| address.cid() == VMADDR_CID_HOST);
-        if !from_host || start(&stream, agent).is_err() {
+        if !from_host || start(&stream, role).is_err() {
             let _ = stream.shutdown(Shutdown::Both);
         }
     }
 }
 
-fn start(stream: &VsockStream, agent: &str) -> std::io::Result<()> {
+fn start(stream: &VsockStream, role: &str) -> std::io::Result<()> {
     let input = stream.as_fd().try_clone_to_owned()?;
     let output = stream.as_fd().try_clone_to_owned()?;
-    Command::new(AGENT)
-        .args(["enter", agent])
+    agent()?
+        .args(["enter", role])
         .stdin(Stdio::from(input))
         .stdout(Stdio::from(output))
         .stderr(Stdio::inherit())

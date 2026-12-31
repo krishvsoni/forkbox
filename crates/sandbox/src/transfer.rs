@@ -3,7 +3,7 @@ use std::time::Duration;
 use forkbox_core::trust::Untrusted;
 use forkbox_protocol::export::{Reply, Request};
 use forkbox_protocol::frame::{EXPORT_FRAME_LIMIT, read_frame, write_frame};
-use forkbox_protocol::microvm::IMPORT_DONE;
+use forkbox_protocol::sandbox::IMPORT_DONE;
 use tokio::time::timeout;
 
 use crate::driver::{Channel, Exported, SandboxError};

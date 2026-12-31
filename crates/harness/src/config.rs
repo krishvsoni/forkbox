@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use forkbox_artifact::ArtifactPolicy;
 use forkbox_egress::EgressPolicy;
 use forkbox_policy::{CommandPolicy, CommandProposal};
-use forkbox_sandbox::{MicroVmSettings, ResourceLimits};
+use forkbox_sandbox::{LocalSettings, ResourceLimits};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use thiserror::Error;
@@ -26,7 +26,7 @@ pub enum ConfigError {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
-    pub isolation: Isolation,
+    pub isolation: LocalSettings,
     pub resources: ResourceLimits,
     pub agent: AgentLimits,
     pub source: SourcePolicy,
@@ -36,12 +36,6 @@ pub struct Config {
     pub egress: EgressPolicy,
     #[serde(default)]
     pub credentials: BTreeMap<String, String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Isolation {
-    pub microvm: MicroVmSettings,
 }
 
 #[derive(Debug, Clone, Deserialize)]

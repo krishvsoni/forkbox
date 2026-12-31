@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{Context, bail};
@@ -9,15 +8,15 @@ use rustix::process::{
 use rustix::thread::{
     UnshareFlags, set_no_new_privs, set_thread_groups, set_thread_res_gid, set_thread_res_uid,
 };
-use seccompiler::{
-    BpfProgram, SeccompAction, SeccompCmpArgLen, SeccompCmpOp, SeccompCondition, SeccompFilter,
-    SeccompRule, TargetArch, apply_filter_all_threads,
-};
+use seccompiler::SeccompAction;
+
+use super::privileges::NEVER_DUMP;
+use super::syscalls::{self, always, argument_is};
 
 const MAX_OPEN_FILES: u64 = 128;
-const RUN_VIRTUAL_CPU: u64 = 0xae80;
+const RUN_VIRTUAL_CPU: i32 = 0xae80;
 
-const ALLOWED: [i64; 34] = [
+const ALLOWED: [i64; 37] = [
     libc::SYS_accept4,
     libc::SYS_brk,
     libc::SYS_clock_gettime,
@@ -37,10 +36,13 @@ const ALLOWED: [i64; 34] = [
     libc::SYS_poll,
     libc::SYS_ppoll,
     libc::SYS_pread64,
+    libc::SYS_preadv2,
     libc::SYS_pwrite64,
+    libc::SYS_pwritev2,
     libc::SYS_read,
     libc::SYS_readv,
     libc::SYS_recvfrom,
+    libc::SYS_recvmsg,
     libc::SYS_restart_syscall,
     libc::SYS_rt_sigaction,
     libc::SYS_rt_sigprocmask,
@@ -63,7 +65,7 @@ pub(crate) fn enter(root: &Path, user: u32, disk_size: u64) -> anyhow::Result<()
     chroot(root).context("cannot enter the jail")?;
     chdir("/")?;
     limit(Resource::Nofile, MAX_OPEN_FILES)?;
-    limit(Resource::Core, 0)?;
+    limit(Resource::Core, NEVER_DUMP)?;
     limit(Resource::Fsize, disk_size)?;
 
     let (uid, gid) = (Uid::from_raw(user), Gid::from_raw(user));
@@ -80,23 +82,10 @@ pub(crate) fn enter(root: &Path, user: u32, disk_size: u64) -> anyhow::Result<()
 }
 
 pub(crate) fn seal() -> anyhow::Result<()> {
-    let mut rules: BTreeMap<i64, Vec<SeccompRule>> =
-        ALLOWED.map(|syscall| (syscall, Vec::new())).into();
-    let only_run = SeccompCondition::new(
-        1,
-        SeccompCmpArgLen::Dword,
-        SeccompCmpOp::Eq,
-        RUN_VIRTUAL_CPU,
-    )?;
-    rules.insert(libc::SYS_ioctl, vec![SeccompRule::new(vec![only_run])?]);
-    let filter = SeccompFilter::new(
-        rules,
-        SeccompAction::KillProcess,
-        SeccompAction::Allow,
-        TargetArch::try_from(std::env::consts::ARCH)?,
-    )?;
-    apply_filter_all_threads(&BpfProgram::try_from(filter)?)
-        .context("cannot install the syscall filter")
+    let mut rules = always(ALLOWED);
+    rules.insert(libc::SYS_ioctl, argument_is(1, [RUN_VIRTUAL_CPU])?);
+    rules.insert(libc::SYS_fcntl, argument_is(1, [libc::F_GETFL])?);
+    syscalls::install(rules, SeccompAction::KillProcess)
 }
 
 fn limit(resource: Resource, value: u64) -> anyhow::Result<()> {

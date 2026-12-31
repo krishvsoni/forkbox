@@ -7,6 +7,7 @@ use forkbox_artifact::ArtifactGate;
 use forkbox_control::{ControlDaemon, RpcError};
 use forkbox_core::event::{HostEvent, Stage};
 use forkbox_core::identity::{RunId, RunIdentity, TenantId};
+use forkbox_core::isolation::{IsolationTier, Trust};
 use forkbox_core::secrets::SecretScanner;
 use forkbox_core::telemetry::Telemetry;
 use forkbox_egress::{Broker, EgressError, EgressSession, Upstream, Vault};
@@ -18,6 +19,7 @@ use tokio::time::timeout;
 use crate::agent::{Agent, AgentError, Link};
 use crate::config::{Config, Workflow};
 use crate::guest_log::GuestLog;
+use crate::placement::{NoPlacement, place};
 use crate::planner::Planner;
 use crate::skills::SkillLibrary;
 use crate::source::{PackedSource, SourceError, pack};
@@ -26,6 +28,8 @@ use crate::source::{PackedSource, SourceError, pack};
 pub enum RunError {
     #[error(transparent)]
     Isolation(#[from] IsolationDenial),
+    #[error(transparent)]
+    Placement(#[from] NoPlacement),
     #[error(transparent)]
     Source(#[from] SourceError),
     #[error("host setup failed: {0}")]
@@ -51,13 +55,14 @@ pub struct RunPlan {
     pub workflow: Workflow,
     pub skills: SkillLibrary,
     pub tenant: TenantId,
+    pub trust: Trust,
     pub source: PathBuf,
     pub isolation: IsolationPolicy,
     pub output_root: PathBuf,
 }
 
 pub struct Backends<'a> {
-    pub driver: &'a dyn IsolationDriver,
+    pub drivers: Vec<&'a dyn IsolationDriver>,
     pub planner: &'a mut dyn Planner,
     pub vault: Arc<dyn Vault>,
     pub upstream: Arc<dyn Upstream>,
@@ -80,6 +85,7 @@ pub struct Verification {
 #[derive(Debug)]
 pub struct RunReport {
     pub run: RunId,
+    pub tier: IsolationTier,
     pub directory: PathBuf,
     pub summary: String,
     pub verification: Vec<Verification>,
@@ -106,12 +112,12 @@ pub async fn execute(
     backends: Backends<'_>,
     interrupt: impl Future<Output = ()>,
 ) -> Result<RunReport, RunError> {
-    let offered = backends.driver.tier();
-    let isolation = plan.isolation.authorize(&IsolationRequest {
+    let isolation = plan.isolation.decide(&IsolationRequest {
         tenant: plan.tenant.as_str().to_owned(),
         workflow: plan.workflow.name.clone(),
-        offered_tier: offered,
+        trust: plan.trust,
     })?;
+    let driver = place(&backends.drivers, isolation.required_tier).await?;
     let host = |error: String| RunError::Host(error);
     let scanner = SecretScanner::new().map_err(|error| host(error.to_string()))?;
     let artifacts = ArtifactGate::new(plan.config.artifact.clone(), scanner.clone())
@@ -126,7 +132,8 @@ pub async fn execute(
     let guest_log = GuestLog::create(&directory.join("guest.untrusted.jsonl"))
         .map_err(|error| host(error.to_string()))?;
     telemetry.record(HostEvent::RunStarted {
-        tier: offered,
+        trust: plan.trust,
+        tier: driver.tier(),
         required_tier: isolation.required_tier,
         reason: isolation.reason,
     });
@@ -147,8 +154,7 @@ pub async fn execute(
     };
 
     enter(&telemetry, Stage::Launch);
-    let launched = backends
-        .driver
+    let launched = driver
         .launch(&identity.sandbox, &plan.config.resources)
         .await;
     let mut sandbox = launched.inspect_err(|error| fail(&telemetry, &error.to_string()))?;
@@ -178,6 +184,7 @@ pub async fn execute(
     telemetry.record(HostEvent::RunFinished);
     Ok(RunReport {
         run: identity.run,
+        tier: driver.tier(),
         directory,
         summary: outcome.summary,
         verification: outcome.verification,

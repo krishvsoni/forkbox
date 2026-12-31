@@ -67,6 +67,8 @@ pub enum Exported {
 pub trait IsolationDriver: Send + Sync {
     fn tier(&self) -> IsolationTier;
 
+    async fn probe(&self) -> Result<(), SandboxError>;
+
     async fn launch(
         &self,
         id: &SandboxId,

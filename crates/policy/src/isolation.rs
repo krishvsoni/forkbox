@@ -1,4 +1,4 @@
-use forkbox_core::isolation::IsolationTier;
+use forkbox_core::isolation::{IsolationTier, Trust};
 use regorus::Engine;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -9,7 +9,7 @@ const DECISION: &str = "data.forkbox.isolation.decision";
 pub struct IsolationRequest {
     pub tenant: String,
     pub workflow: String,
-    pub offered_tier: IsolationTier,
+    pub trust: Trust,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -25,12 +25,6 @@ pub enum IsolationDenial {
     InvalidPolicy(String),
     #[error("isolation policy gave no usable decision: {0}")]
     NoDecision(String),
-    #[error("sandbox offers {offered} isolation but the policy requires {required}: {reason}")]
-    TooWeak {
-        offered: IsolationTier,
-        required: IsolationTier,
-        reason: String,
-    },
 }
 
 pub struct IsolationPolicy {
@@ -47,21 +41,8 @@ impl IsolationPolicy {
         Ok(Self { engine })
     }
 
-    pub fn authorize(
-        &self,
-        request: &IsolationRequest,
-    ) -> Result<IsolationDecision, IsolationDenial> {
-        let decision = self
-            .evaluate(request)
-            .map_err(IsolationDenial::NoDecision)?;
-        if request.offered_tier < decision.required_tier {
-            return Err(IsolationDenial::TooWeak {
-                offered: request.offered_tier,
-                required: decision.required_tier,
-                reason: decision.reason,
-            });
-        }
-        Ok(decision)
+    pub fn decide(&self, request: &IsolationRequest) -> Result<IsolationDecision, IsolationDenial> {
+        self.evaluate(request).map_err(IsolationDenial::NoDecision)
     }
 
     fn evaluate(&self, request: &IsolationRequest) -> Result<IsolationDecision, String> {

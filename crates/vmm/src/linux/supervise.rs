@@ -1,28 +1,37 @@
 use std::fs;
 use std::path::Path;
+use std::process::Stdio;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
-use forkbox_protocol::microvm::{CONTROL_PORT, EXPORT_PORT, HELPER_READY};
+use forkbox_protocol::sandbox::{CONTROL_PORT, EXPORT_PORT, HELPER_READY};
 use rustix::process::{Pid, Signal, kill_process};
 use tokio::io::AsyncReadExt;
-use tokio::process::Child;
+use tokio::process::{Child, Command};
 use tokio::time::{Instant, sleep, timeout};
 
 use super::bridge::connect;
+use super::cgroup::Cgroup;
 use super::layout::{Layout, parse_id};
-use super::machine::{Shape, prepare, spawn};
-use super::{MACHINE, Role};
+use super::shape::{Shape, prepare};
+use super::{CONSOLE_VARIABLE, MACHINE, Role, Wall};
 
 const BOOT_DEADLINE: Duration = Duration::from_secs(20);
 const EXIT_DEADLINE: Duration = Duration::from_secs(10);
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 
-pub(crate) async fn run(layout: &Layout, role: Role, shape: &Shape) -> anyhow::Result<()> {
+pub(crate) async fn run(
+    layout: &Layout,
+    wall: Wall,
+    role: Role,
+    shape: &Shape,
+) -> anyhow::Result<()> {
     if role == Role::Sandbox {
-        remove_abandoned(layout, Duration::from_secs(shape.lifetime_secs) * 2)?;
+        let age = Duration::from_secs(shape.lifetime_secs) * 2;
+        remove_abandoned(layout, age)?;
+        Cgroup::remove_abandoned(age);
     }
-    prepare(layout, role, shape).await?;
+    prepare(layout, wall, role, shape).await?;
     let mut machine = spawn()?;
     let result = async {
         wait_until_ready(layout, role, &mut machine).await?;
@@ -36,6 +45,8 @@ pub(crate) async fn run(layout: &Layout, role: Role, shape: &Shape) -> anyhow::R
     }
     .await;
     machine.kill().await.ok();
+    layout.cgroup(role).remove().await?;
+    wait_until_detached(&layout.workspace()).await?;
     let jail = layout.jail(role);
     fs::remove_dir_all(&jail).with_context(|| format!("cannot remove {}", jail.display()))?;
     result
@@ -56,6 +67,10 @@ pub(crate) async fn destroy(layout: &Layout) -> anyhow::Result<()> {
         }
         sleep(POLL_INTERVAL).await;
     }
+    for role in [Role::Sandbox, Role::Export] {
+        layout.cgroup(role).remove().await?;
+    }
+    wait_until_detached(&layout.workspace()).await?;
     for path in layout.leftovers() {
         fs::remove_dir_all(&path).with_context(|| format!("cannot remove {}", path.display()))?;
     }
@@ -63,6 +78,27 @@ pub(crate) async fn destroy(layout: &Layout) -> anyhow::Result<()> {
         bail!("sandbox files are still present");
     }
     Ok(())
+}
+
+fn spawn() -> anyhow::Result<Child> {
+    let arguments = std::env::args_os().skip(1).map(|argument| {
+        if argument == "run" {
+            MACHINE.into()
+        } else {
+            argument
+        }
+    });
+    let mut command = Command::new(std::env::current_exe()?);
+    command.args(arguments).env_clear();
+    if let Some(value) = std::env::var_os(CONSOLE_VARIABLE) {
+        command.env(CONSOLE_VARIABLE, value);
+    }
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .context("cannot start the machine")
 }
 
 fn remove_abandoned(layout: &Layout, age: Duration) -> anyhow::Result<()> {
@@ -97,6 +133,26 @@ async fn wait_until_ready(layout: &Layout, role: Role, machine: &mut Child) -> a
         result = timeout(BOOT_DEADLINE, answered) => result.context("guest did not boot in time"),
         status = machine.wait() => bail!("machine exited during boot: {}", status?),
     }
+}
+
+async fn wait_until_detached(disk: &Path) -> anyhow::Result<()> {
+    let deadline = Instant::now() + EXIT_DEADLINE;
+    while is_attached(disk) {
+        if Instant::now() >= deadline {
+            bail!("workspace disk is still attached");
+        }
+        sleep(POLL_INTERVAL).await;
+    }
+    Ok(())
+}
+
+fn is_attached(disk: &Path) -> bool {
+    fs::read_dir("/sys/block")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|device| fs::read_to_string(device.path().join("loop/backing_file")).ok())
+        .any(|backing| Path::new(backing.trim_end()) == disk)
 }
 
 async fn owner_is_gone() {

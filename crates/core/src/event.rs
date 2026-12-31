@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-use crate::isolation::IsolationTier;
+use crate::isolation::{IsolationTier, Trust};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -23,6 +23,7 @@ pub enum Stage {
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum HostEvent {
     RunStarted {
+        trust: Trust,
         tier: IsolationTier,
         required_tier: IsolationTier,
         reason: String,

@@ -36,7 +36,7 @@ rand = "0.9"
 regex = "1"
 regorus = { version = "0.15", default-features = false, features = ["arc"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
-rustix = { version = "1", features = ["event", "fs", "mm", "mount", "net", "process", "rand", "thread"] }
+rustix = { version = "1", features = ["event", "fs", "mm", "mount", "net", "process", "rand", "system", "thread"] }
 schemars = "1"
 seccompiler = "0.5"
 secrecy = "0.10"

@@ -2,13 +2,13 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use forkbox_core::identity::SandboxId;
-use forkbox_protocol::microvm::{
+use forkbox_protocol::sandbox::{
     CONTROL_PORT, EGRESS_PORT, EXPORT_MODE, EXPORT_PORT, HELPER_READY, IMPORT_PORT, SANDBOX_MODE,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::time::timeout;
 
-use super::MicroVmSettings;
+use super::Wall;
 use crate::driver::{Channel, ChannelKind, Exported, ResourceLimits, Sandbox, SandboxError};
 use crate::process::{Launcher, owned};
 use crate::transfer::{confirm_import, request_export, wait_for_exporter, with_length};
@@ -18,28 +18,29 @@ const HALT_DEADLINE: Duration = Duration::from_secs(15);
 const MAX_COMPLAINT: u64 = 500;
 const IMPORT_DEADLINE: Duration = Duration::from_secs(120);
 
-pub(super) struct MicroVmSandbox {
-    vmm: Launcher,
+pub(super) struct LocalSandbox {
+    helper: Launcher,
     id: String,
     root: String,
+    wall: Wall,
     limits: ResourceLimits,
     machine: Option<Channel>,
     stopped: bool,
 }
 
-impl MicroVmSandbox {
-    pub(super) fn new(id: &SandboxId, settings: &MicroVmSettings, limits: ResourceLimits) -> Self {
-        let mut prefix = if cfg!(windows) {
-            settings.windows_launcher.clone()
-        } else {
-            settings.linux_launcher.clone()
-        };
-        prefix.push(format!("{}/bin/forkbox-vmm", settings.root));
-        let program = prefix.remove(0);
+impl LocalSandbox {
+    pub(super) fn new(
+        helper: Launcher,
+        root: &str,
+        id: &SandboxId,
+        wall: Wall,
+        limits: ResourceLimits,
+    ) -> Self {
         Self {
-            vmm: Launcher::new(&program, prefix),
+            helper,
             id: id.to_string(),
-            root: settings.root.clone(),
+            root: root.to_owned(),
+            wall,
             limits,
             machine: None,
             stopped: false,
@@ -63,22 +64,22 @@ impl MicroVmSandbox {
             ("--tmp-mib", u64::from(limits.tmp_mib)),
             ("--lifetime-secs", limits.lifetime_secs),
         ];
-        let mut args = self.args(&["run", role]);
+        let mut args = self.args(&["run", self.wall.name(), role]);
         args.extend(
             shape
                 .iter()
                 .flat_map(|(flag, value)| [(*flag).to_owned(), value.to_string()]),
         );
-        let mut machine = self.vmm.attach("microVM boot", &args)?;
+        let mut machine = self.helper.attach("sandbox boot", &args)?;
         let mut line = String::new();
         let mut reader = BufReader::new((&mut machine.reader).take(64));
         match timeout(BOOT_DEADLINE, reader.read_line(&mut line)).await {
             Ok(Ok(_)) if line.trim() == HELPER_READY => Ok(machine),
             Ok(_) => Err(SandboxError::Backend {
-                operation: "microVM boot",
+                operation: "sandbox boot",
                 detail: complaint(machine).await,
             }),
-            Err(_) => Err(SandboxError::Timeout("microVM boot")),
+            Err(_) => Err(SandboxError::Timeout("sandbox boot")),
         }
     }
 
@@ -93,14 +94,14 @@ impl MicroVmSandbox {
         match timeout(HALT_DEADLINE, helper.wait()).await {
             Ok(Ok(status)) if status.success() => Ok(()),
             Ok(Ok(status)) => Err(SandboxError::Backend {
-                operation: "microVM stop",
+                operation: "sandbox stop",
                 detail: format!("helper ended with {status}"),
             }),
             Ok(Err(error)) => Err(SandboxError::Backend {
-                operation: "microVM stop",
+                operation: "sandbox stop",
                 detail: error.to_string(),
             }),
-            Err(_) => Err(SandboxError::Timeout("microVM stop")),
+            Err(_) => Err(SandboxError::Timeout("sandbox stop")),
         }
     }
 
@@ -130,11 +131,11 @@ async fn complaint(machine: Channel) -> String {
 }
 
 #[async_trait]
-impl Sandbox for MicroVmSandbox {
+impl Sandbox for LocalSandbox {
     async fn import(&self, archive: Vec<u8>) -> Result<(), SandboxError> {
         let args = self.connect(SANDBOX_MODE, IMPORT_PORT);
         let reply = self
-            .vmm
+            .helper
             .run_with_input(
                 "source import",
                 &args,
@@ -150,7 +151,7 @@ impl Sandbox for MicroVmSandbox {
             ChannelKind::Control => ("control channel", CONTROL_PORT),
             ChannelKind::Egress => ("egress channel", EGRESS_PORT),
         };
-        self.vmm
+        self.helper
             .attach(operation, &self.connect(SANDBOX_MODE, port))
     }
 
@@ -166,7 +167,7 @@ impl Sandbox for MicroVmSandbox {
         }
         self.machine = Some(self.boot(EXPORT_MODE).await?);
         let args = self.connect(EXPORT_MODE, EXPORT_PORT);
-        let mut channel = self.vmm.attach("export channel", &args)?;
+        let mut channel = self.helper.attach("export channel", &args)?;
         wait_for_exporter(&mut channel).await?;
         request_export(&mut channel, path, max_bytes).await
     }
@@ -174,8 +175,8 @@ impl Sandbox for MicroVmSandbox {
     async fn destroy(&mut self) -> Result<(), SandboxError> {
         let halted = self.halt().await;
         let args = self.args(&["destroy"]);
-        self.vmm
-            .run("microVM cleanup", &args, HALT_DEADLINE)
+        self.helper
+            .run("sandbox cleanup", &args, HALT_DEADLINE)
             .await?;
         halted
     }
