@@ -9,7 +9,7 @@ use forkbox_egress::{
     Upstream, UpstreamError, UpstreamRequest, UpstreamResponse, Vault, VaultError,
 };
 use forkbox_protocol::control::{self, Call, CommandOutput, Hello, Outcome, RunCmd};
-use forkbox_protocol::egress::{Grant, Reply, Upbound};
+use forkbox_protocol::egress::{Downbound, Grant, Upbound};
 use forkbox_protocol::frame::{CONTROL_FRAME_LIMIT, EGRESS_FRAME_LIMIT, read_frame, write_frame};
 use forkbox_sandbox::{
     Channel, ChannelKind, Exported, IsolationDriver, ResourceLimits, Sandbox, SandboxError,
@@ -163,7 +163,7 @@ async fn egress_agent(mut stream: DuplexStream, driver: FakeDriver) {
     write_frame(&mut stream, &Upbound::Ready, EGRESS_FRAME_LIMIT)
         .await
         .unwrap();
-    while read_frame::<Reply, _>(&mut stream, EGRESS_FRAME_LIMIT)
+    while read_frame::<Downbound, _>(&mut stream, EGRESS_FRAME_LIMIT)
         .await
         .is_ok()
     {}

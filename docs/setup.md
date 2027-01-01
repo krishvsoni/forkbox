@@ -73,6 +73,8 @@ On Windows, add `--test-threads=1` to the last command. WSL can hang for 30 seco
 | `harness/workflows` | The brief, and the fixed commands before and after the agent |
 | `harness/skills` | [Skills](skills.md) |
 
+Tools can use `http://` or `https://` for an allowed host. Node, Python, git, curl, pip and cargo are told to trust the proxy's certificate. A tool with its own trust store can read it from `/run/forkbox-ca.pem`.
+
 To give a host a key, name it in the route and map it to a variable on your machine:
 
 ```toml

@@ -9,6 +9,7 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, bail};
 use forkbox_confine::workload;
 use forkbox_hypervisor::close_inherited;
+use forkbox_protocol::egress::{GUEST_TLS_PORT, PORT_SETTING};
 use forkbox_protocol::sandbox::{
     CONTAINER_WALL, EXPORT_MODE, MODE_VARIABLE, SANDBOX_MODE, WALL_VARIABLE,
 };
@@ -59,6 +60,8 @@ pub(crate) fn become_contained(
     }
     set_parent_process_death_signal(Some(Signal::KILL))?;
     rustix::system::sethostname(HOSTNAME)?;
+    std::fs::write(PORT_SETTING, GUEST_TLS_PORT.to_string())
+        .context("cannot open the proxy port")?;
     filesystem::enter(layout, wall, role, shape)?;
     if role == Role::Sandbox {
         let loopback = Command::new("/sbin/ip")

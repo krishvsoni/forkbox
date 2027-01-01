@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use forkbox_core::event::HostEvent;
@@ -54,6 +55,11 @@ impl Broker {
             upstream,
             telemetry,
         }
+    }
+
+    pub(crate) fn hosts(&self) -> Vec<String> {
+        let hosts = self.policy.routes.iter().map(|route| route.host.clone());
+        hosts.collect::<BTreeSet<_>>().into_iter().collect()
     }
 
     pub async fn handle(&self, request: Request) -> Reply {

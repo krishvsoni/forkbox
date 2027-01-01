@@ -1,10 +1,13 @@
 mod address;
+mod authority;
 mod broker;
 mod capability;
 mod credential;
 mod git;
 mod route;
 mod session;
+mod terminate;
+mod tunnels;
 mod upstream;
 mod vault;
 

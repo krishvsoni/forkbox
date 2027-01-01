@@ -3,6 +3,7 @@ use std::os::unix::fs::symlink;
 use std::path::Path;
 
 use anyhow::Context;
+use forkbox_protocol::egress::HOSTS_FILE;
 use rustix::mount::MountFlags;
 
 use super::super::layout::Layout;
@@ -29,7 +30,7 @@ const SETTINGS: [&str; 6] = [
     "nsswitch.conf",
     "ssl/certs",
 ];
-const EMPTY: [&str; 5] = ["workspace", "proc", "tmp", "dev", "etc"];
+const EMPTY: [&str; 6] = ["workspace", "proc", "tmp", "dev", "etc", "run"];
 
 pub(super) fn enter(layout: &Layout, wall: Wall, role: Role, shape: &Shape) -> anyhow::Result<()> {
     detach_from_host()?;
@@ -53,6 +54,9 @@ pub(super) fn enter(layout: &Layout, wall: Wall, role: Role, shape: &Shape) -> a
     )?;
     let tmp = format!("size={}m,nr_inodes=65536,mode=1777", shape.tmp_mib);
     attach("tmpfs", &root.join("tmp"), SAFE | MountFlags::NOEXEC, &tmp)?;
+    let user = layout.jail_user();
+    let run = format!("size=1m,mode=0755,uid={user},gid={user}");
+    attach("tmpfs", &root.join("run"), SAFE | MountFlags::NOEXEC, &run)?;
     devices(&root.join("dev"))?;
     accounts(layout, role, &root)?;
     if wall == Wall::Process {
@@ -84,6 +88,7 @@ fn borrow_host_programs(layout: &Layout, root: &Path) -> anyhow::Result<()> {
             expose(&source, &target, read_only | MountFlags::NOEXEC)?;
         }
     }
+    symlink(HOSTS_FILE, root.join("etc/hosts"))?;
     let agent = root.join(PROCESS_AGENT.trim_start_matches('/'));
     expose(&layout.asset(HOST_AGENT), &agent, read_only)
 }

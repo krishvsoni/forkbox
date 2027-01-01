@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use forkbox_protocol::control::{CommandOutput, RunCmd};
-use forkbox_protocol::egress::GUEST_PROXY_PORT;
+use forkbox_protocol::egress::{AUTHORITY_FILE, GUEST_PROXY_PORT};
 use rustix::process::{Pid, Signal, kill_process_group};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, Command};
@@ -14,6 +14,15 @@ use tokio::time::timeout;
 
 use super::{HOME, REPOSITORY};
 
+const TRUST_VARIABLES: [&str; 7] = [
+    "CARGO_HTTP_CAINFO",
+    "CURL_CA_BUNDLE",
+    "GIT_SSL_CAINFO",
+    "NODE_EXTRA_CA_CERTS",
+    "PIP_CERT",
+    "REQUESTS_CA_BUNDLE",
+    "SSL_CERT_FILE",
+];
 const DRAIN_DEADLINE: Duration = Duration::from_millis(500);
 
 #[derive(Default)]
@@ -78,6 +87,7 @@ fn spawn(request: &RunCmd) -> io::Result<Child> {
     } else {
         Stdio::null()
     };
+    let trust = TRUST_VARIABLES.map(|variable| (variable, AUTHORITY_FILE));
     Command::new(&request.program)
         .args(&request.args)
         .current_dir(Path::new(REPOSITORY).join(&request.cwd))
@@ -88,6 +98,7 @@ fn spawn(request: &RunCmd) -> io::Result<Child> {
         .env("CI", "1")
         .env("HTTP_PROXY", &proxy)
         .env("http_proxy", &proxy)
+        .envs(trust)
         .env("npm_config_registry", "http://registry.npmjs.org/")
         .env("npm_config_audit", "false")
         .env("npm_config_fund", "false")

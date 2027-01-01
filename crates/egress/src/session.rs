@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use forkbox_core::event::HostEvent;
 use forkbox_core::telemetry::Telemetry;
-use forkbox_protocol::egress::{Grant, Reply, Upbound};
+use forkbox_protocol::egress::{Downbound, Grant, Upbound};
 use forkbox_protocol::frame::{EGRESS_FRAME_LIMIT, FrameError, read_frame, write_frame};
 use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -11,8 +11,10 @@ use tokio::sync::mpsc;
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::timeout;
 
+use crate::authority::{Authority, AuthorityError};
 use crate::broker::{Broker, refuse};
 use crate::capability::Capability;
+use crate::tunnels::{Gateway, Tunnels};
 
 const HANDSHAKE_DEADLINE: Duration = Duration::from_secs(20);
 const MAX_IN_FLIGHT: usize = 16;
@@ -23,6 +25,8 @@ pub enum EgressError {
     Channel(#[from] FrameError),
     #[error("guest egress agent did not become ready")]
     NotReady,
+    #[error(transparent)]
+    Authority(#[from] AuthorityError),
 }
 
 pub struct EgressSession {
@@ -43,8 +47,12 @@ impl EgressSession {
         W: AsyncWrite + Unpin + Send + 'static,
     {
         let capability = Arc::new(Capability::mint(lifetime));
+        let hosts = broker.hosts();
+        let authority = Authority::mint(&hosts)?;
         let grant = Grant {
             token: capability.token().to_owned(),
+            authority: authority.certificate.clone(),
+            hosts,
         };
         write_frame(&mut writer, &grant, EGRESS_FRAME_LIMIT).await?;
         let ready = read_frame::<Upbound, _>(&mut reader, EGRESS_FRAME_LIMIT);
@@ -53,13 +61,15 @@ impl EgressSession {
             Ok(Err(error)) => return Err(error.into()),
             _ => return Err(EgressError::NotReady),
         }
-        let gate = Arc::clone(&capability);
+        let gateway = Arc::new(Gateway {
+            authority,
+            broker,
+            capability: Arc::clone(&capability),
+            telemetry,
+        });
         let task = tokio::spawn(async move {
             let (replies, outbox) = mpsc::channel(MAX_IN_FLIGHT);
-            tokio::join!(
-                receive(reader, broker, gate, telemetry, replies),
-                deliver(writer, outbox)
-            );
+            tokio::join!(receive(reader, gateway, replies), deliver(writer, outbox));
         });
         Ok(Self { capability, task })
     }
@@ -71,50 +81,62 @@ impl EgressSession {
     }
 }
 
-async fn receive<R>(
-    mut reader: R,
-    broker: Arc<Broker>,
-    capability: Arc<Capability>,
-    telemetry: Telemetry,
-    replies: mpsc::Sender<Reply>,
-) where
+async fn receive<R>(mut reader: R, gateway: Arc<Gateway>, outbox: mpsc::Sender<Downbound>)
+where
     R: AsyncRead + Unpin,
 {
     let mut in_flight = JoinSet::new();
+    let mut tunnels = Tunnels::new(Arc::clone(&gateway), outbox.clone());
     loop {
         while in_flight.len() >= MAX_IN_FLIGHT {
             in_flight.join_next().await;
         }
-        let request = match read_frame::<Upbound, _>(&mut reader, EGRESS_FRAME_LIMIT).await {
-            Ok(Upbound::Request(request)) => request,
+        let refused = match read_frame::<Upbound, _>(&mut reader, EGRESS_FRAME_LIMIT).await {
+            Ok(Upbound::Request(request)) => {
+                if gateway.redeem(&request.token, request.sequence) {
+                    let gateway = Arc::clone(&gateway);
+                    let outbox = outbox.clone();
+                    in_flight.spawn(async move {
+                        let reply = gateway.broker.handle(request).await;
+                        let _ = outbox.send(Downbound::Reply(reply)).await;
+                    });
+                    continue;
+                }
+                Downbound::Reply(refuse(request.sequence, 403))
+            }
+            Ok(Upbound::TlsOpened { token, sequence }) => {
+                if gateway.redeem(&token, sequence) && tunnels.open(sequence) {
+                    continue;
+                }
+                Downbound::TlsClosed {
+                    connection: sequence,
+                }
+            }
+            Ok(Upbound::TlsData { connection, bytes }) => {
+                tunnels.feed(connection, bytes);
+                continue;
+            }
+            Ok(Upbound::TlsClosed { connection }) => {
+                tunnels.close(connection);
+                continue;
+            }
             Ok(Upbound::Ready) | Err(FrameError::Closed) => return,
             Err(error) => {
-                telemetry.record(HostEvent::RpcRejected {
+                gateway.telemetry.record(HostEvent::RpcRejected {
                     reason: format!("egress channel: {error}"),
                 });
                 return;
             }
         };
-        if let Err(error) = capability.redeem(&request.token, request.sequence) {
-            telemetry.record(HostEvent::CapabilityDenied {
-                reason: error.to_string(),
-            });
-            if replies.send(refuse(request.sequence, 403)).await.is_err() {
-                return;
-            }
-            continue;
+        if outbox.send(refused).await.is_err() {
+            return;
         }
-        let broker = Arc::clone(&broker);
-        let replies = replies.clone();
-        in_flight.spawn(async move {
-            let _ = replies.send(broker.handle(request).await).await;
-        });
     }
 }
 
-async fn deliver<W: AsyncWrite + Unpin>(mut writer: W, mut outbox: mpsc::Receiver<Reply>) {
-    while let Some(reply) = outbox.recv().await {
-        if write_frame(&mut writer, &reply, EGRESS_FRAME_LIMIT)
+async fn deliver<W: AsyncWrite + Unpin>(mut writer: W, mut outbox: mpsc::Receiver<Downbound>) {
+    while let Some(frame) = outbox.recv().await {
+        if write_frame(&mut writer, &frame, EGRESS_FRAME_LIMIT)
             .await
             .is_err()
         {
