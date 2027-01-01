@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use anyhow::Context;
 use clap::Parser;
-use forkbox_core::identity::TenantId;
+use forkbox_core::identity::{OperatorId, TenantId};
 use forkbox_egress::{EnvVault, HttpsUpstream};
 use forkbox_harness::{
     Backends, Briefing, ClaudePlanner, Config, GIT_CREDENTIAL, Planner, Publication, PublishTarget,
@@ -17,7 +17,8 @@ use forkbox_sandbox::{IsolationDriver, LocalDriver, LocalSettings, Wall};
 
 use options::{Cli, Command, RunOptions};
 
-const OPERATOR: &str = "local";
+const TENANT: &str = "local";
+const ACCOUNT_VARIABLES: [&str; 3] = ["SUDO_USER", "USER", "USERNAME"];
 const GIT_TOKEN_VARIABLE: &str = "FORKBOX_GIT_TOKEN";
 
 #[tokio::main]
@@ -84,7 +85,8 @@ async fn run(options: RunOptions) -> anyhow::Result<RunReport> {
         config,
         workflow,
         skills,
-        tenant: TenantId::parse(OPERATOR)?,
+        tenant: TenantId::parse(TENANT)?,
+        operator: operator().context("cannot tell who is running this; set USER")?,
         trust: options.trust.into(),
         source: options.source,
         isolation,
@@ -107,6 +109,13 @@ async fn run(options: RunOptions) -> anyhow::Result<RunReport> {
         }
     };
     Ok(execute(&plan, backends, interrupt).await?)
+}
+
+fn operator() -> Option<OperatorId> {
+    ACCOUNT_VARIABLES
+        .iter()
+        .filter_map(|variable| std::env::var(variable).ok())
+        .find_map(|name| OperatorId::parse(&name).ok())
 }
 
 fn local_drivers(settings: &LocalSettings) -> [LocalDriver; 4] {

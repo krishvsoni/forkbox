@@ -1,0 +1,18 @@
+[
+  [
+    {
+      "action": "run_command",
+      "program": "python3",
+      "args": [
+        "probe.py",
+        "look"
+      ]
+    }
+  ],
+  [
+    {
+      "action": "finish",
+      "summary": "probed the files"
+    }
+  ]
+]

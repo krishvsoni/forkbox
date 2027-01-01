@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use forkbox_control::{ControlDaemon, InvalidCall, RpcError};
-use forkbox_core::identity::{RunIdentity, TenantId};
+use forkbox_core::identity::{OperatorId, RunIdentity, TenantId};
 use forkbox_core::telemetry::Telemetry;
 use forkbox_policy::{Approved, CommandProposal, HostAction, Phase, PolicyGate, Proposal};
 use forkbox_protocol::control::{Call, CommandOutput, Hello, Outcome, Request, Response};
@@ -13,7 +13,10 @@ use tokio::io::{DuplexStream, duplex, split};
 type Tamper = fn(Response) -> Response;
 
 fn telemetry(directory: &tempfile::TempDir) -> Telemetry {
-    let identity = RunIdentity::new(TenantId::parse("t1").unwrap());
+    let identity = RunIdentity::new(
+        TenantId::parse("t1").unwrap(),
+        OperatorId::parse("dev_19").unwrap(),
+    );
     Telemetry::create(&directory.path().join("host.jsonl"), identity).unwrap()
 }
 

@@ -8,7 +8,7 @@ use std::time::Duration;
 use forkbox_artifact::{ArtifactGate, Deliverable};
 use forkbox_control::{ControlDaemon, RpcError};
 use forkbox_core::event::{HostEvent, Stage};
-use forkbox_core::identity::{RunId, RunIdentity, TenantId};
+use forkbox_core::identity::{OperatorId, RunId, RunIdentity, TenantId};
 use forkbox_core::isolation::{IsolationTier, Trust};
 use forkbox_core::secrets::SecretScanner;
 use forkbox_core::telemetry::Telemetry;
@@ -61,6 +61,7 @@ pub struct RunPlan {
     pub workflow: Workflow,
     pub skills: SkillLibrary,
     pub tenant: TenantId,
+    pub operator: OperatorId,
     pub trust: Trust,
     pub source: PathBuf,
     pub isolation: IsolationPolicy,
@@ -138,7 +139,7 @@ pub async fn execute(
     );
     let source = pack(&plan.source, &plan.config.source)?;
 
-    let identity = RunIdentity::new(plan.tenant.clone());
+    let identity = RunIdentity::new(plan.tenant.clone(), plan.operator.clone());
     let directory = plan.output_root.join(identity.run.as_str());
     std::fs::create_dir_all(&directory).map_err(|error| host(error.to_string()))?;
     let telemetry = Telemetry::create(&directory.join("host.jsonl"), identity.clone())

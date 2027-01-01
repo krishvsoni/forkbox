@@ -9,18 +9,50 @@ try() {
   expected=$1
   shift
   status=0
-  forkbox run --task check --output "$runs" "$@" || status=$?
+  rm -rf "$runs/last"
+  forkbox run --task check --output "$runs/last" "$@" || status=$?
   if [ "$status" -ne "$expected" ]; then
     echo "expected exit code $expected, got $status: $*" >&2
     exit 1
   fi
 }
 
+count() {
+  found=$(cat "$runs"/last/*/guest.untrusted.jsonl | grep -o "$2" | wc -l)
+  if [ "$found" -ne "$1" ]; then
+    echo "expected $1 of '$2', found $found" >&2
+    cat "$runs"/last/*/guest.untrusted.jsonl >&2
+    exit 1
+  fi
+}
+
+cp -R harness "$runs/tight"
+sed -i 's/^memory_mib = .*/memory_mib = 640/; s/^timeout_secs = .*/timeout_secs = 30/' \
+  "$runs/tight/policies/default.toml"
+
 for trust in own trusted untrusted hostile; do
   try 0 --trust "$trust" --source examples/hostile-pr --script examples/plans/repair.json
+
+  try 0 --trust "$trust" --source examples/hostile-limits --script examples/plans/limits.json \
+    --harness "$runs/tight"
+  count 10 ': EPERM'
+  count 2 ': stopped after'
+  count 1 'ram flood: killed'
+  count 1 'hang survivor: stopped'
+
+  try 2 --trust "$trust" --workflow documents --source examples/hostile-files \
+    --script examples/plans/files.json
+  count 3 ': ENOSPC'
+  count 1 'raw disks: 0'
+  count 1 'host paths: 0'
+
+  try 0 --trust "$trust" --source examples/hostile-network --script examples/plans/network.json
+  count 3 ': allowed'
+  count 41 ': blocked'
 done
+try 2 --source examples/hostile-pr --script examples/plans/plant-hook.json
 try 0 --workflow documents --source examples/invoices --script examples/plans/documents.json
 try 0 --workflow message-triage --source examples/message --script examples/plans/message-triage.json
 try 0 --workflow private-data --source examples/patients --script examples/plans/private-data.json
 try 2 --workflow private-data --source examples/patients --script examples/plans/private-data-leak.json
-echo "every tier and workflow behaves as expected"
+echo "every tier holds every attack, and every workflow behaves as expected"

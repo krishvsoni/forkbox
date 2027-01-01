@@ -62,7 +62,7 @@ The price is speed. In a quick test, starting programs took about 3 to 16 times 
 
 ## Who enforces what
 
-The same attacks run against every tier in `limits.rs`, `files.rs` and `egress.rs` under `crates/cli/tests`.
+The same attacks run against every tier in `limits.rs`, `files.rs` and `egress.rs` under `crates/cli/tests`. In `neighbours.rs`, one sandbox runs the limit attacks while others keep repairing code beside it.
 
 | Attack | Stopped by | Where |
 | --- | --- | --- |

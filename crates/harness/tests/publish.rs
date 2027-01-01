@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use forkbox_core::identity::TenantId;
+use forkbox_core::identity::{OperatorId, TenantId};
 use forkbox_core::isolation::Trust;
 use forkbox_egress::{
     Upstream, UpstreamError, UpstreamRequest, UpstreamResponse, Vault, VaultError,
@@ -141,6 +141,7 @@ async fn repair(server: &Arc<GitServer>, records: &Path, source: &Path) -> RunRe
         workflow: Workflow::load(&root.join("workflows/patch.toml")).unwrap(),
         skills: SkillLibrary::load(&root.join("skills")).unwrap(),
         tenant: TenantId::parse("local").unwrap(),
+        operator: OperatorId::parse("dev_19").unwrap(),
         trust: Trust::Hostile,
         source: source.to_owned(),
         isolation: IsolationPolicy::parse(

@@ -114,7 +114,6 @@ The sandbox is a microVM unless the operator trusts the code more. See [isolatio
 ## Known limits
 
 - The microVM has been tested on WSL2 only, where KVM is nested.
-- The guest syscall filter is a list of forbidden calls, not the allowlist of part 3.
 - The engine is new and has had no outside security review. A flaw in it or in KVM would weaken the wall, which is why the network, key and patch checks sit outside the VM.
 - The engine runs on x86-64 only.
 - A process and a container share the host kernel. They are only offered for code the operator vouches for.
