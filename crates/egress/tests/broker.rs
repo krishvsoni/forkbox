@@ -11,7 +11,7 @@ use forkbox_egress::{
     Broker, EgressPolicy, EgressSession, Route, Upstream, UpstreamError, UpstreamRequest,
     UpstreamResponse, Vault, VaultError,
 };
-use forkbox_protocol::egress::{Grant, Reply, Request, Upbound};
+use forkbox_protocol::egress::{Downbound, Grant, Request, Upbound};
 use forkbox_protocol::frame::{EGRESS_FRAME_LIMIT, read_frame, write_frame};
 use secrecy::{ExposeSecret, SecretString};
 
@@ -199,13 +199,16 @@ async fn session_refuses_replay_and_dies_when_sealed() {
         write_frame(&mut guest, &frame, EGRESS_FRAME_LIMIT)
             .await
             .unwrap();
-        let reply: Reply = read_frame(&mut guest, EGRESS_FRAME_LIMIT).await.unwrap();
+        let frame: Downbound = read_frame(&mut guest, EGRESS_FRAME_LIMIT).await.unwrap();
+        let Downbound::Reply(reply) = frame else {
+            panic!("expected a reply");
+        };
         assert_eq!(reply.status, expected);
     }
     assert!(fixture.ledger().contains("capability_denied"));
 
     session.seal().await;
-    let after = read_frame::<Reply, _>(&mut guest, EGRESS_FRAME_LIMIT).await;
+    let after = read_frame::<Downbound, _>(&mut guest, EGRESS_FRAME_LIMIT).await;
     assert!(after.is_err());
     assert_eq!(fixture.upstream.seen.lock().unwrap().len(), 1);
 }

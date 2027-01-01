@@ -48,17 +48,23 @@ impl Capability {
         if !bool::from(self.token.as_bytes().ct_eq(token.as_bytes())) {
             return Err(CapabilityError::WrongToken);
         }
+        self.check()?;
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if sequence <= state.last_sequence {
+            return Err(CapabilityError::Replayed);
+        }
+        state.last_sequence = sequence;
+        Ok(())
+    }
+
+    pub fn check(&self) -> Result<(), CapabilityError> {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if state.revoked {
             return Err(CapabilityError::Revoked);
         }
         if Instant::now() >= self.expires_at {
             return Err(CapabilityError::Expired);
         }
-        if sequence <= state.last_sequence {
-            return Err(CapabilityError::Replayed);
-        }
-        state.last_sequence = sequence;
         Ok(())
     }
 

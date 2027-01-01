@@ -9,13 +9,16 @@ use std::thread;
 use std::time::Duration;
 
 use forkbox_confine::capabilities::clear_bounding_set;
+use forkbox_protocol::egress::{GUEST_TLS_PORT, PORT_SETTING};
 use forkbox_protocol::sandbox::{
     CONTAINER_WALL, CONTROL_PORT, DISK_VARIABLE, EGRESS_PORT, EXPORT_MODE, EXPORT_PORT,
     IMPORT_PORT, MEMORY_VARIABLE, MODE_VARIABLE, OPEN_FILES_VARIABLE, PIDS_VARIABLE, SANDBOX_MODE,
     TMP_VARIABLE, WALL_VARIABLE,
 };
 use rustix::io::Errno;
-use rustix::mount::{MountFlags, mount, mount_bind, mount_move, mount_remount};
+use rustix::mount::{
+    MountFlags, UnmountFlags, mount, mount_bind, mount_move, mount_remount, unmount,
+};
 use rustix::process::{Resource, Rlimit, WaitOptions, setrlimit, wait};
 use rustix::thread::set_no_new_privs;
 use vsock::{VMADDR_CID_ANY, VMADDR_CID_HOST, VsockListener, VsockStream};
@@ -65,6 +68,11 @@ pub(super) fn boot() -> Result<(), GuestError> {
 
 fn prepare_machine(mode: &str) -> Result<(), GuestError> {
     let safe = MountFlags::NOSUID | MountFlags::NODEV;
+    if mode == SANDBOX_MODE {
+        attach("proc", "/proc", "proc", safe | MountFlags::NOEXEC, "")?;
+        fs::write(PORT_SETTING, GUEST_TLS_PORT.to_string())?;
+        unmount("/proc", UnmountFlags::empty())?;
+    }
     attach(
         "proc",
         "/proc",
@@ -90,6 +98,8 @@ fn prepare_machine(mode: &str) -> Result<(), GuestError> {
         number(TMP_VARIABLE)?
     );
     attach("tmp", "/tmp", "tmpfs", safe | MountFlags::NOEXEC, &tmp)?;
+    let run = format!("size=1m,mode=0755,uid={AGENT_USER},gid={AGENT_USER}");
+    attach("run", "/run", "tmpfs", safe | MountFlags::NOEXEC, &run)?;
     let loopback = Command::new("/sbin/ip")
         .args(["link", "set", "lo", "up"])
         .status()?;

@@ -62,7 +62,7 @@ The price is speed. In a quick test, starting programs took about 3 to 16 times 
 
 ## Who enforces what
 
-The same attacks run against every tier in `crates/cli/tests/limits.rs` and `crates/cli/tests/files.rs`.
+The same attacks run against every tier in `limits.rs`, `files.rs` and `egress.rs` under `crates/cli/tests`.
 
 | Attack | Stopped by | Where |
 | --- | --- | --- |
@@ -76,6 +76,9 @@ The same attacks run against every tier in `crates/cli/tests/limits.rs` and `cra
 | Disk or file flood | A fixed-size disk with about 10,000 files, and a capped `/tmp` that cannot run programs | Inside |
 | Links, pipes, devices and oversized results | Read after the stop, in a helper machine, with `openat2` confined to the workspace | Helper machine and host |
 | Zip-slip in the imported archive | The importer accepts only plain files and folders with plain relative paths | Inside |
+| Private networks, cloud metadata and direct DNS | No network interface except loopback, so there is no route. The proxy also refuses literal addresses and names that resolve to a private one | Inside and on the host |
+| `CONNECT`, tunnels and hidden destinations in HTTPS | The proxy opens every connection and checks the real host, method and path. Anything it cannot read is dropped | Host |
+| DNS rebinding and redirects | The connection uses only the addresses that passed, and every redirect is checked again without the key | Host |
 | Forged or malformed calls | Three methods, a strict schema, a size limit and a session check | Both ends |
 
 On the process tier, programs on your machine may still be setuid. `no_new_privs` makes that bit useless.

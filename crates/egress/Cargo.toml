@@ -13,14 +13,19 @@ forkbox-core.workspace = true
 forkbox-protocol.workspace = true
 async-trait.workspace = true
 base64.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
 percent-encoding.workspace = true
 rand.workspace = true
+rcgen.workspace = true
 reqwest.workspace = true
 secrecy.workspace = true
 serde.workspace = true
 subtle.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+tokio-rustls.workspace = true
 url.workspace = true
 
 [dev-dependencies]

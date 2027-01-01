@@ -1,0 +1,5 @@
+[
+  [{ "action": "run_command", "program": "node", "args": ["probe.js"] }],
+  [{ "action": "seal_network" }],
+  [{ "action": "finish", "summary": "probed the network before and after the seal" }]
+]

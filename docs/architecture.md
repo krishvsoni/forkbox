@@ -81,7 +81,7 @@ The sandbox is a microVM unless the operator trusts the code more. See [isolatio
 
 **The two exits are streams, not a network.** The microVM has no network device. The host opens both channels, and a small forwarder in the guest turns proxy requests into frames on the egress stream. There is no route to remove and no firewall rule to get wrong. Identity comes from which stream a request arrived on. Sealing the network drops the stream. The frames run over vsock.
 
-**The proxy speaks plain HTTP to the guest and HTTPS upstream.** It avoids a private CA in the guest. The cost is that tools must accept an `http://` registry address.
+**HTTPS is opened outside the sandbox.** Inside, every allowed host name points at the sandbox itself, where a small forwarder passes the encrypted bytes to the host. The host ends the TLS connection, reads the request and applies the same rules as for plain HTTP. It then makes its own HTTPS connection to the real server. Each run gets a new certificate authority that covers only the allowed hosts. Its private key never enters the sandbox. There is no `CONNECT` and no passthrough: bytes that the proxy cannot open are dropped and recorded.
 
 **Rego decides the tier, Rust enforces it.** The policy is evaluated in process, without network or clock builtins. It sees the tenant, the workflow and how far the operator trusts the code. Hostile is the default and demands a microVM. Rust then picks the lightest usable tier that is strong enough, and [never a weaker one](isolation.md). An error, a conflict, a missing answer or an unknown tier refuses the run. Rego cannot switch off the other controls.
 
@@ -122,6 +122,8 @@ The sandbox is a microVM unless the operator trusts the code more. See [isolatio
 - Command output reaches the model. The artifact gate guards what lands on disk, not what the model reads.
 - The secret scan matches known shapes. Encoding a secret defeats it. Keeping secrets out of the sandbox is the real control.
 - `patch.rego` covers known CI, build and hook files. A patch can still change code that CI runs, which is why it is delivered as untrusted.
+- An allowed host is a way out for data. A request to the package registry can carry a secret in its path. Seal the network early, and allow as few hosts as you can.
+- Tools that pin a certificate or bring their own trust store refuse the proxy's certificate.
 - Bodies are buffered: 1 MiB per request, 32 MiB per response.
 
 ## What comes next
@@ -131,11 +133,11 @@ The design has eight parts. The overview above is the first, and it is complete.
 | Part | Already here | Still to build |
 | --- | --- | --- |
 | 2 Isolation tiers | Trust levels, tier selection, all four tiers | A macOS driver |
-| 3 Hardening | Non-root, no capabilities, no-new-privileges, memory, pid, fd and time limits | Allowlist seccomp profile, denial signals from the guest |
-| 4 Export | All five steps | Archive extraction inside the guest, wider scan |
-| 5 Egress | All five proxy steps, offline test phase | Streaming bodies, TLS termination for tools that need it |
-| 6 Credentials | Five checks, read-only routes | Branch-aware Git push for `cred_git_rw`, short-lived leases from a real vault |
+| 3 Hardening | System call allowlist, non-root, no capabilities, no-new-privileges, memory, pid, fd and time limits | Denial signals from the guest |
+| 4 Export | All five steps, helper machine, patch policy in Rego | Wider secret scan |
+| 5 Egress | All five proxy steps, HTTPS opened at the proxy, offline test phase | Streaming bodies, HTTP/2 towards the guest |
+| 6 Credentials | Five checks, read-only routes, branch-aware Git push for `cred_git_rw` | Short-lived leases from a real vault |
 | 7 Lifecycle | Ordered teardown, confirmation | Snapshot restore, RNG re-seed, quota ledger, fork |
 | 8 Observability | Four denial types with run and turn | Metrics, teardown health |
 
-Git push stays off until part 6. A write credential without branch checks would let the guest push to `main`.
+The agent can never push. Only the separate publishing sandbox can, and only to one new branch.

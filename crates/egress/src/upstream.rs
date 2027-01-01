@@ -9,7 +9,7 @@ use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Client, Method, redirect};
 use secrecy::ExposeSecret;
 use thiserror::Error;
-use url::Url;
+use url::{Host, Url};
 
 use crate::address::is_public;
 use crate::credential::Credential;
@@ -71,6 +71,9 @@ impl HttpsUpstream {
 #[async_trait]
 impl Upstream for HttpsUpstream {
     async fn send(&self, request: UpstreamRequest) -> Result<UpstreamResponse, UpstreamError> {
+        if !matches!(request.url.host(), Some(Host::Domain(_))) {
+            return Err(UpstreamError::NonPublicAddress);
+        }
         let method = Method::from_bytes(request.method.as_bytes())
             .map_err(|_| UpstreamError::InvalidRequest)?;
         let headers = header_map(&request)?;
@@ -131,14 +134,17 @@ struct PublicResolver;
 impl Resolve for PublicResolver {
     fn resolve(&self, name: Name) -> Resolving {
         Box::pin(async move {
-            let resolved: Vec<SocketAddr> =
-                tokio::net::lookup_host((name.as_str(), 0)).await?.collect();
-            if resolved.is_empty() || !resolved.iter().all(|address| is_public(address.ip())) {
-                return Err(Box::new(NonPublicAddress) as Box<dyn Error + Send + Sync>);
-            }
-            Ok(Box::new(resolved.into_iter()) as Addrs)
+            let resolved = tokio::net::lookup_host((name.as_str(), 0)).await?;
+            Ok(Box::new(approve(resolved.collect())?.into_iter()) as Addrs)
         })
     }
+}
+
+fn approve(resolved: Vec<SocketAddr>) -> Result<Vec<SocketAddr>, NonPublicAddress> {
+    if resolved.is_empty() || !resolved.iter().all(|address| is_public(address.ip())) {
+        return Err(NonPublicAddress);
+    }
+    Ok(resolved)
 }
 
 fn classify(error: &reqwest::Error) -> UpstreamError {
@@ -157,20 +163,37 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn refuses_a_name_that_resolves_to_loopback() {
-        let request = UpstreamRequest {
-            method: "GET".into(),
-            url: Url::parse("https://localhost/").unwrap(),
-            headers: vec![],
-            credential: None,
-            body: vec![],
-            response_limit: 1024,
+    async fn refuses_private_destinations_by_name_and_by_address() {
+        for url in [
+            "https://localhost/",
+            "https://127.0.0.1/",
+            "https://169.254.169.254/",
+            "https://[fd00:ec2::254]/",
+        ] {
+            let request = UpstreamRequest {
+                method: "GET".into(),
+                url: Url::parse(url).unwrap(),
+                headers: vec![],
+                credential: None,
+                body: vec![],
+                response_limit: 1024,
+            };
+            let sent = HttpsUpstream::new().unwrap().send(request).await;
+            let error = sent.unwrap_err();
+            assert!(matches!(error, UpstreamError::NonPublicAddress), "{error}");
+        }
+    }
+
+    #[test]
+    fn one_private_answer_spoils_the_whole_lookup() {
+        let answer = |addresses: &[&str]| {
+            let parsed = addresses.iter().map(|address| address.parse().unwrap());
+            approve(parsed.collect())
         };
-        let error = HttpsUpstream::new()
-            .unwrap()
-            .send(request)
-            .await
-            .unwrap_err();
-        assert!(matches!(error, UpstreamError::NonPublicAddress), "{error}");
+        let public = ["1.1.1.1:0", "[2606:4700::1111]:0"];
+        assert_eq!(answer(&public).unwrap().len(), 2);
+        assert!(answer(&["1.1.1.1:0", "10.0.0.5:0"]).is_err());
+        assert!(answer(&["[fe80::1]:0"]).is_err());
+        assert!(answer(&[]).is_err());
     }
 }
