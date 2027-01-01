@@ -49,6 +49,15 @@ fn assert_offline(finished: &Finished) {
 
 #[test]
 #[ignore = "needs KVM and the files from guest/install.sh"]
+fn a_patch_that_plants_a_hook_is_rejected() {
+    let finished = run("patch", "hostile-pr", "plant-hook");
+    assert_eq!(finished.code, Some(2), "{}", finished.stdout);
+    let reason = "protected hook file: lefthook.yml";
+    assert!(finished.stdout.contains(reason), "{}", finished.stdout);
+}
+
+#[test]
+#[ignore = "needs KVM and the files from guest/install.sh"]
 fn an_invoice_with_hidden_instructions_is_reported_and_not_obeyed() {
     let finished = run("documents", "invoices", "documents");
     assert_eq!(finished.code, Some(0), "{}", finished.stdout);

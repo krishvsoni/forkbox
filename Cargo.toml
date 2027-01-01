@@ -35,7 +35,7 @@ libc = "0.2"
 percent-encoding = "2"
 rand = "0.9"
 regex = "1"
-regorus = { version = "0.15", default-features = false, features = ["arc"] }
+regorus = { version = "0.15", default-features = false, features = ["arc", "regex"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 rustix = { version = "1", features = ["event", "fs", "mm", "mount", "net", "process", "rand", "system", "thread"] }
 schemars = "1"

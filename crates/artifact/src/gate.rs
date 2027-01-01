@@ -1,6 +1,6 @@
 use forkbox_core::secrets::SecretScanner;
 use forkbox_core::trust::Untrusted;
-use globset::{Glob, GlobBuilder, GlobSet, GlobSetBuilder};
+use forkbox_policy::{IsolationRequest, PatchPolicy, PatchPolicyError};
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -13,7 +13,6 @@ use crate::table::{TableError, TableRules};
 pub struct ArtifactPolicy {
     pub max_bytes: u64,
     pub max_files: usize,
-    pub protected: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -49,8 +48,10 @@ pub enum Rejection {
     Table(#[from] TableError),
     #[error("patch touches too many files")]
     TooManyFiles,
-    #[error("patch changes a protected path: {0}")]
-    ProtectedPath(String),
+    #[error("patch changes a protected {reason} file: {path}")]
+    Protected { path: String, reason: String },
+    #[error("{0}")]
+    Policy(#[from] PatchPolicyError),
     #[error("patch changes the file mode of {0}")]
     ModeChange(String),
     #[error("result contains something shaped like a secret: {0}")]
@@ -63,27 +64,30 @@ pub struct Reviewed {
     pub files: Vec<String>,
 }
 
-pub struct ArtifactGate {
-    policy: ArtifactPolicy,
-    protected: GlobSet,
+pub struct ArtifactGate<'a> {
+    limits: ArtifactPolicy,
+    patches: &'a PatchPolicy,
+    run: IsolationRequest,
     scanner: SecretScanner,
 }
 
-impl ArtifactGate {
-    pub fn new(policy: ArtifactPolicy, scanner: SecretScanner) -> Result<Self, globset::Error> {
-        let mut builder = GlobSetBuilder::new();
-        for pattern in &policy.protected {
-            builder.add(case_insensitive(pattern)?);
-        }
-        Ok(Self {
-            protected: builder.build()?,
-            policy,
+impl<'a> ArtifactGate<'a> {
+    pub fn new(
+        limits: ArtifactPolicy,
+        patches: &'a PatchPolicy,
+        run: IsolationRequest,
+        scanner: SecretScanner,
+    ) -> Self {
+        Self {
+            limits,
+            patches,
+            run,
             scanner,
-        })
+        }
     }
 
     pub fn max_bytes(&self) -> u64 {
-        self.policy.max_bytes
+        self.limits.max_bytes
     }
 
     pub fn review(
@@ -92,7 +96,7 @@ impl ArtifactGate {
         kind: &Deliverable,
     ) -> Result<Reviewed, Rejection> {
         let bytes = artifact.into_untrusted_inner();
-        if bytes.len() as u64 > self.policy.max_bytes {
+        if bytes.len() as u64 > self.limits.max_bytes {
             return Err(Rejection::TooLarge);
         }
         let text = String::from_utf8(bytes).map_err(|_| Rejection::NotText)?;
@@ -118,25 +122,19 @@ impl ArtifactGate {
 
     fn review_patch(&self, text: &str) -> Result<Vec<String>, Rejection> {
         let files = parse(text)?;
-        if files.len() > self.policy.max_files {
+        if files.len() > self.limits.max_files {
             return Err(Rejection::TooManyFiles);
-        }
-        if let Some(file) = files
-            .iter()
-            .find(|file| self.protected.is_match(&file.path))
-        {
-            return Err(Rejection::ProtectedPath(file.path.clone()));
         }
         if let Some(file) = files.iter().find(|file| file.mode_changed) {
             return Err(Rejection::ModeChange(file.path.clone()));
         }
-        Ok(files.into_iter().map(|file| file.path).collect())
+        let paths: Vec<String> = files.into_iter().map(|file| file.path).collect();
+        match self.patches.blocked(&self.run, &paths)?.into_iter().next() {
+            Some(file) => Err(Rejection::Protected {
+                path: file.path,
+                reason: file.reason,
+            }),
+            None => Ok(paths),
+        }
     }
-}
-
-fn case_insensitive(pattern: &str) -> Result<Glob, globset::Error> {
-    GlobBuilder::new(pattern)
-        .case_insensitive(true)
-        .literal_separator(true)
-        .build()
 }

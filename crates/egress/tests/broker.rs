@@ -37,7 +37,7 @@ impl Upstream for FakeUpstream {
             headers: request.headers,
             credential: request
                 .credential
-                .map(|secret| secret.expose_secret().to_owned()),
+                .map(|credential| credential.authorization().expose_secret().to_owned()),
         });
         let mut headers = vec![("set-cookie".to_owned(), "session=1".to_owned())];
         let status = if location.is_some() { 302 } else { 200 };
@@ -72,6 +72,7 @@ impl Fixture {
             methods: vec!["GET".into()],
             path_prefix: "/".into(),
             credential: credential.map(Into::into),
+            git: None,
         };
         let policy = EgressPolicy {
             routes: vec![
@@ -133,7 +134,10 @@ async fn injects_the_credential_outbound_only() {
     assert_eq!(reply.status, 200);
     assert!(reply.headers.is_empty());
     let seen = fixture.upstream.seen.lock().unwrap();
-    assert_eq!(seen[0].credential.as_deref(), Some("value-of-cred_pkg_ro"));
+    assert_eq!(
+        seen[0].credential.as_deref(),
+        Some("Bearer value-of-cred_pkg_ro")
+    );
     assert_eq!(seen[0].headers, [("Accept".to_owned(), "*/*".to_owned())]);
     assert!(!fixture.ledger().contains("value-of"));
 }

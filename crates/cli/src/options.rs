@@ -17,7 +17,7 @@ pub struct Cli {
 #[derive(Subcommand)]
 pub enum Command {
     #[command(about = "Run one agent task in one disposable sandbox")]
-    Run(RunOptions),
+    Run(Box<RunOptions>),
     #[command(about = "Compare the isolation tiers and show which ones work here")]
     Tiers(TierOptions),
 }
@@ -47,6 +47,21 @@ pub struct RunOptions {
     pub output: PathBuf,
     #[arg(long, help = "Replay a JSON plan instead of calling Claude")]
     pub script: Option<PathBuf>,
+    #[arg(
+        long,
+        requires = "branch",
+        value_name = "URL",
+        help = "Push an accepted patch to this https repository; the key is read from FORKBOX_GIT_TOKEN"
+    )]
+    pub publish: Option<String>,
+    #[arg(
+        long,
+        requires = "publish",
+        help = "New branch to create when publishing"
+    )]
+    pub branch: Option<String>,
+    #[arg(long, default_value = "main", help = "Branch the new one starts from")]
+    pub base: String,
 }
 
 #[derive(Args)]

@@ -521,7 +521,7 @@ name = "forkbox-artifact"
 version = "0.1.0"
 dependencies = [
  "forkbox-core",
- "globset",
+ "forkbox-policy",
  "regex",
  "serde",
  "thiserror",
@@ -583,6 +583,7 @@ name = "forkbox-egress"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "forkbox-core",
  "forkbox-protocol",
  "percent-encoding",
@@ -636,6 +637,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "toml",
+ "url",
  "walkdir",
 ]
 
@@ -1543,6 +1545,7 @@ dependencies = [
  "lazy_static",
  "num-bigint",
  "num-traits",
+ "regex",
  "serde",
  "serde_json",
  "spin",

@@ -10,7 +10,7 @@ workspace = true
 
 [dependencies]
 forkbox-core.workspace = true
-globset.workspace = true
+forkbox-policy.workspace = true
 regex.workspace = true
 serde.workspace = true
 thiserror.workspace = true

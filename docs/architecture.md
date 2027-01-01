@@ -74,7 +74,7 @@ The sandbox is a microVM unless the operator trusts the code more. See [isolatio
 | Web requests channel | `protocol::egress` | The guest has no network interface except loopback |
 | Egress broker | `egress` | Host, method and path allowlist; public addresses only; every redirect re-checked; each request number works once |
 | Vault | `egress::vault` | Secrets are read on the host and added on the outbound leg |
-| Artifact gate | `artifact` | One strict format per workflow: patch, report or table. Protected paths, secret scan; output stays untrusted |
+| Artifact gate | `artifact` | One strict format per workflow: patch, report or table. `patch.rego` blocks CI, build and hook files, then a secret scan; output stays untrusted |
 | Host log | `core::telemetry` | Separate file from guest output; the run stops if it cannot be written |
 
 ## Decisions
@@ -121,7 +121,7 @@ The sandbox is a microVM unless the operator trusts the code more. See [isolatio
 - The user-space kernel tier is slow and new. Its kernel is the real Linux, so a bug there gives control of an unprivileged, filtered process, not of the host.
 - Command output reaches the model. The artifact gate guards what lands on disk, not what the model reads.
 - The secret scan matches known shapes. Encoding a secret defeats it. Keeping secrets out of the sandbox is the real control.
-- Protected paths cover known CI and build files. A patch can still change code that CI runs, which is why it is delivered as untrusted.
+- `patch.rego` covers known CI, build and hook files. A patch can still change code that CI runs, which is why it is delivered as untrusted.
 - Bodies are buffered: 1 MiB per request, 32 MiB per response.
 
 ## What comes next
