@@ -107,7 +107,7 @@ It happens only after the patch passed the gate and every check. The agent's san
 
 `patch.rego` blocks patches to CI, build, dependency and hook files. It sees the tenant, the workflow, the trust level and the changed paths, so a team can relax or tighten it. If it gives no answer, the patch is rejected.
 
-`isolation.rego` decides how strong the sandbox must be, from the tenant, the workflow and `--trust`. See [isolation tiers](isolation.md). The command line acts as the tenant `local`. A hosted service must call `forkbox_harness::execute` with the tenant it authenticated.
+`isolation.rego` decides how strong the sandbox must be, from the tenant, the workflow and `--trust`. See [isolation tiers](isolation.md). The command line acts as the tenant `local`. A hosted service must call `forkbox_harness::execute` with the tenant and operator it authenticated. The command line takes the operator from your account name in the environment, so it is a label and not proof.
 
 ## Results
 
@@ -115,7 +115,7 @@ Each run writes `runs/<run_id>/`:
 
 | File | What it is |
 | --- | --- |
-| `host.jsonl` | Host decisions, in order. The evidence |
+| `host.jsonl` | Host decisions, in order, each with the team, the person, the run and the sandbox. The evidence |
 | `guest.untrusted.jsonl` | What the sandbox printed. A debugging aid |
 | `publish.host.jsonl`, `publish.guest.untrusted.jsonl` | The same two logs for the publishing sandbox, if you used `--publish` |
 | `patch.untrusted.diff`, `report.untrusted.md` or `table.untrusted.csv` | The result, present only if it passed the artifact gate |

@@ -92,13 +92,16 @@ impl Ledger {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::identity::TenantId;
+    use crate::identity::{OperatorId, TenantId};
 
     #[test]
     fn records_are_ordered_and_carry_identity_and_turn() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("host.jsonl");
-        let identity = RunIdentity::new(TenantId::parse("t1").unwrap());
+        let identity = RunIdentity::new(
+            TenantId::parse("t1").unwrap(),
+            OperatorId::parse("dev_19").unwrap(),
+        );
         let telemetry = Telemetry::create(&path, identity.clone()).unwrap();
         telemetry.record(HostEvent::RunFinished);
         telemetry.begin_turn(3);

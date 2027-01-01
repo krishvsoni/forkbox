@@ -5,7 +5,7 @@ mod support;
 use std::future::{Future, pending, ready};
 use std::sync::Arc;
 
-use forkbox_core::identity::TenantId;
+use forkbox_core::identity::{OperatorId, TenantId};
 use forkbox_core::isolation::{IsolationTier, Trust};
 use forkbox_harness::{
     Backends, Config, Publication, PublishTarget, RunError, RunPlan, RunReport, ScriptedPlanner,
@@ -55,6 +55,7 @@ impl Lab {
             workflow: Workflow::load(&root.join("workflows/patch.toml")).unwrap(),
             skills: SkillLibrary::load(&root.join("skills")).unwrap(),
             tenant: TenantId::parse("local").unwrap(),
+            operator: OperatorId::parse("dev_19").unwrap(),
             trust: self.trust,
             source: self.directory.path().join("source"),
             isolation: IsolationPolicy::parse(
@@ -174,7 +175,10 @@ async fn denied_proposals_never_reach_the_guest() {
             .iter()
             .any(|call| call.starts_with("run sh") || call == "run npm ci")
     );
-    assert_eq!(lab.record("host.jsonl").matches("action_denied").count(), 3);
+    let ledger = lab.record("host.jsonl");
+    assert_eq!(ledger.matches("action_denied").count(), 3);
+    let signed = ledger.matches("\"operator\":\"dev_19\"").count();
+    assert_eq!(signed, ledger.lines().count());
 }
 
 #[tokio::test]

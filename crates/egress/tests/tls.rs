@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use forkbox_core::identity::{RunIdentity, TenantId};
+use forkbox_core::identity::{OperatorId, RunIdentity, TenantId};
 use forkbox_core::telemetry::Telemetry;
 use forkbox_egress::{
     Broker, EgressPolicy, EgressSession, Route, Upstream, UpstreamError, UpstreamRequest,
@@ -62,7 +62,10 @@ struct Guest {
 impl Guest {
     async fn start() -> Self {
         let directory = tempfile::tempdir().unwrap();
-        let identity = RunIdentity::new(TenantId::parse("t1").unwrap());
+        let identity = RunIdentity::new(
+            TenantId::parse("t1").unwrap(),
+            OperatorId::parse("dev_19").unwrap(),
+        );
         let telemetry = Telemetry::create(&directory.path().join("host.jsonl"), identity).unwrap();
         let policy = EgressPolicy {
             routes: vec![Route {

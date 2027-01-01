@@ -26,6 +26,24 @@ impl TenantId {
     }
 }
 
+#[derive(Debug, Error)]
+#[error("operator must be 1-64 characters without control characters")]
+pub struct InvalidOperator;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OperatorId(String);
+
+impl OperatorId {
+    pub fn parse(raw: &str) -> Result<Self, InvalidOperator> {
+        let sized = (1..=64).contains(&raw.chars().count());
+        if sized && !raw.trim().is_empty() && !raw.chars().any(char::is_control) {
+            Ok(Self(raw.to_owned()))
+        } else {
+            Err(InvalidOperator)
+        }
+    }
+}
+
 macro_rules! generated_id {
     ($name:ident, $prefix:literal) => {
         #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -56,14 +74,16 @@ generated_id!(SessionId, "ses");
 #[derive(Debug, Clone, Serialize)]
 pub struct RunIdentity {
     pub tenant: TenantId,
+    pub operator: OperatorId,
     pub run: RunId,
     pub sandbox: SandboxId,
 }
 
 impl RunIdentity {
-    pub fn new(tenant: TenantId) -> Self {
+    pub fn new(tenant: TenantId, operator: OperatorId) -> Self {
         Self {
             tenant,
+            operator,
             run: RunId::generate(),
             sandbox: SandboxId::generate(),
         }
@@ -86,5 +106,15 @@ mod tests {
             assert!(TenantId::parse(raw).is_err(), "{raw}");
         }
         assert!(TenantId::parse("t1").is_ok());
+    }
+
+    #[test]
+    fn operator_accepts_account_names_and_rejects_forged_lines() {
+        for raw in ["dev_19", "Dev Nineteen", "OFFICE\\dev", "zoë"] {
+            assert!(OperatorId::parse(raw).is_ok(), "{raw}");
+        }
+        for raw in ["", "  ", "dev\nroot", "a\u{1b}[2J", &"x".repeat(65)] {
+            assert!(OperatorId::parse(raw).is_err(), "{raw}");
+        }
     }
 }
