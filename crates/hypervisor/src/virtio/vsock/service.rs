@@ -13,12 +13,13 @@ use super::packet::{HEADER, HOST, Header, RESET};
 use super::{GUEST_ADDRESS, RECEIVE, TRANSMIT};
 use crate::Error;
 use crate::memory::GuestMemory;
-use crate::virtio::{Queue, Slot};
+use crate::virtio::{Queue, Signal, Slot};
 
 const MAX_CONNECTIONS: usize = 32;
 const MAX_REPLIES: usize = 256;
 const MAX_PAYLOAD: usize = 64 * 1024;
 const FIRST_PORT: u32 = 1 << 30;
+const FIRST_PORT_AFTER_RESTORE: u32 = FIRST_PORT + (1 << 20);
 
 pub(crate) struct Service {
     listener: UnixListener,
@@ -50,6 +51,14 @@ impl Service {
             next_port: FIRST_PORT,
             buffer: vec![0; MAX_PAYLOAD],
         }
+    }
+
+    pub(crate) fn resumed(mut self) -> Result<Self, Error> {
+        self.next_port = FIRST_PORT_AFTER_RESTORE;
+        for wake in &self.wakes {
+            wake.raise()?;
+        }
+        Ok(self)
     }
 
     pub(crate) fn run(mut self) -> Result<(), Error> {

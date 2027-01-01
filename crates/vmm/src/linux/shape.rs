@@ -5,8 +5,7 @@ use std::process::Stdio;
 use anyhow::{Context, bail};
 use clap::Args;
 use forkbox_protocol::sandbox::{
-    EXPORT_MODE, MEMORY_VARIABLE, MODE_VARIABLE, OPEN_FILES_VARIABLE, PIDS_VARIABLE, SANDBOX_MODE,
-    TMP_VARIABLE,
+    MEMORY_VARIABLE, MODE_VARIABLE, OPEN_FILES_VARIABLE, PIDS_VARIABLE, TMP_VARIABLE,
 };
 use tokio::process::Command;
 
@@ -41,14 +40,8 @@ pub(crate) struct Shape {
 
 impl Shape {
     pub(crate) fn fit(&mut self) -> anyhow::Result<()> {
-        let memory = fs::read_to_string("/proc/meminfo").context("cannot read the memory size")?;
-        let total_kib = memory
-            .lines()
-            .find_map(|line| line.strip_prefix("MemTotal:"))
-            .and_then(|size| size.trim().strip_suffix(" kB")?.parse::<u64>().ok())
-            .context("the memory size is unreadable")?;
         let cpus = std::thread::available_parallelism()?.get();
-        self.shrink_to(total_kib >> 10, cpus);
+        self.shrink_to(host_memory_mib()?, cpus);
         Ok(())
     }
 
@@ -58,22 +51,18 @@ impl Shape {
         self.cpus = self.cpus.min(u8::try_from(host_cpus).unwrap_or(u8::MAX));
     }
 
-    fn kernel_memory_mib(&self) -> u32 {
+    pub(crate) fn kernel_memory_mib(&self) -> u32 {
         self.memory_mib
             .saturating_add(self.workspace_mib)
             .saturating_add(ENGINE_MEMORY_MIB)
     }
 
     pub(crate) fn boot_arguments(&self, role: Role) -> Vec<String> {
-        let mode = match role {
-            Role::Sandbox => SANDBOX_MODE,
-            Role::Export => EXPORT_MODE,
-        };
         vec![
             "ro".into(),
             "rootfstype=squashfs".into(),
             "init=/usr/local/bin/forkbox-guest".into(),
-            format!("{MODE_VARIABLE}={mode}"),
+            format!("{MODE_VARIABLE}={}", role.name()),
             format!("{PIDS_VARIABLE}={}", self.pids),
             format!("{OPEN_FILES_VARIABLE}={}", self.open_files),
             format!("{MEMORY_VARIABLE}={}", self.memory_mib),
@@ -98,6 +87,16 @@ impl Shape {
     }
 }
 
+pub(crate) fn host_memory_mib() -> anyhow::Result<u64> {
+    let memory = fs::read_to_string("/proc/meminfo").context("cannot read the memory size")?;
+    let total_kib = memory
+        .lines()
+        .find_map(|line| line.strip_prefix("MemTotal:"))
+        .and_then(|size| size.trim().strip_suffix(" kB")?.parse::<u64>().ok())
+        .context("the memory size is unreadable")?;
+    Ok(total_kib >> 10)
+}
+
 pub(crate) async fn prepare(
     layout: &Layout,
     wall: Wall,
@@ -119,6 +118,9 @@ pub(crate) async fn prepare(
     fs::set_permissions(layout.jail_base(), Permissions::from_mode(0o700))?;
     fs::create_dir(layout.jail(role)).context("machine already exists")?;
     fs::create_dir(layout.empty_root(role))?;
+    if role == Role::Template {
+        File::create_new(layout.blank_disk())?.set_len(u64::from(shape.workspace_mib) << 20)?;
+    }
     layout.cgroup(role).create(&shape.host_limits(wall))
 }
 

@@ -1,3 +1,4 @@
+mod guard;
 mod sandbox;
 
 use std::time::Duration;
@@ -15,6 +16,7 @@ use crate::process::{Launcher, owned};
 use sandbox::LocalSandbox;
 
 const PROBE_DEADLINE: Duration = Duration::from_secs(20);
+const SWEEP_DEADLINE: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -105,7 +107,7 @@ impl IsolationDriver for LocalDriver {
             limits.clone(),
         );
         if let Err(error) = sandbox.start().await {
-            return Err(match sandbox.destroy().await {
+            return Err(match sandbox.destroy(&|_| ()).await {
                 Ok(()) => error,
                 Err(cleanup) => SandboxError::Backend {
                     operation: "sandbox launch",
@@ -114,5 +116,14 @@ impl IsolationDriver for LocalDriver {
             });
         }
         Ok(Box::new(sandbox))
+    }
+
+    async fn sweep(&self) -> Result<Vec<String>, SandboxError> {
+        let args = owned(&["--root", &self.root, "sweep"]);
+        let swept = self
+            .helper
+            .run("sandbox sweep", &args, SWEEP_DEADLINE)
+            .await?;
+        Ok(swept.lines().map(ToOwned::to_owned).collect())
     }
 }

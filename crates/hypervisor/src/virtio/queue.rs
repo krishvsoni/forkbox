@@ -1,3 +1,5 @@
+use serde::{Deserialize, Serialize};
+
 use crate::Error;
 use crate::memory::GuestMemory;
 
@@ -5,7 +7,7 @@ const HAS_NEXT: u16 = 1;
 const DEVICE_WRITES: u16 = 2;
 const INDIRECT: u16 = 4;
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub(crate) struct Queue {
     pub size: u16,
     pub ready: bool,

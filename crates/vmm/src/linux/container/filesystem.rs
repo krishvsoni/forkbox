@@ -4,6 +4,7 @@ use std::path::Path;
 
 use anyhow::Context;
 use forkbox_protocol::egress::HOSTS_FILE;
+use forkbox_protocol::sandbox::MACHINE_ID_FILE;
 use rustix::mount::MountFlags;
 
 use super::super::layout::Layout;
@@ -42,7 +43,7 @@ pub(super) fn enter(layout: &Layout, wall: Wall, role: Role, shape: &Shape) -> a
         attach_image(&image, &root, "squashfs", "loop,ro,nosuid,nodev")?;
     }
     let access = match role {
-        Role::Sandbox => "loop,nosuid,nodev",
+        Role::Sandbox | Role::Template => "loop,nosuid,nodev",
         Role::Export => "loop,ro,nosuid,nodev,noexec",
     };
     attach_image(&layout.workspace(), &root.join("workspace"), "ext4", access)?;
@@ -89,6 +90,7 @@ fn borrow_host_programs(layout: &Layout, root: &Path) -> anyhow::Result<()> {
         }
     }
     symlink(HOSTS_FILE, root.join("etc/hosts"))?;
+    symlink(MACHINE_ID_FILE, root.join("etc/machine-id"))?;
     let agent = root.join(PROCESS_AGENT.trim_start_matches('/'));
     expose(&layout.asset(HOST_AGENT), &agent, read_only)
 }

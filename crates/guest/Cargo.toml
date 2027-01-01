@@ -5,8 +5,15 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
-[lints]
-workspace = true
+[lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
 
 [dependencies]
 
@@ -14,6 +21,7 @@ workspace = true
 forkbox-confine.workspace = true
 forkbox-protocol.workspace = true
 http-body-util.workspace = true
+libc.workspace = true
 hyper.workspace = true
 vsock.workspace = true
 hyper-util.workspace = true

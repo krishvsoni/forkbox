@@ -3,7 +3,7 @@ mod publish;
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use forkbox_artifact::{ArtifactGate, Deliverable};
 use forkbox_control::{ControlDaemon, RpcError};
@@ -14,7 +14,9 @@ use forkbox_core::secrets::SecretScanner;
 use forkbox_core::telemetry::Telemetry;
 use forkbox_egress::{Broker, EgressError, EgressSession, Leases, Upstream, Vault};
 use forkbox_policy::{IsolationDenial, IsolationPolicy, IsolationRequest, PatchPolicy, PolicyGate};
-use forkbox_sandbox::{ChannelKind, Exported, IsolationDriver, Sandbox, SandboxError};
+use forkbox_sandbox::{
+    ChannelKind, Exported, IsolationDriver, ResourceLimits, Sandbox, SandboxError, TeardownStep,
+};
 use thiserror::Error;
 use tokio::time::timeout;
 
@@ -178,11 +180,7 @@ pub async fn execute(
         link: None,
     };
 
-    enter(&telemetry, Stage::Launch);
-    let launched = driver
-        .launch(&identity.sandbox, &plan.config.resources)
-        .await;
-    let mut sandbox = launched.inspect_err(|error| fail(&telemetry, &error.to_string()))?;
+    let mut sandbox = launch(driver, &identity, &plan.config.resources, &telemetry).await?;
 
     tokio::pin!(interrupt);
     let deadline = Duration::from_secs(plan.config.agent.deadline_secs);
@@ -326,17 +324,40 @@ impl Session<'_> {
             (Err(error), _) => Err(error),
         };
 
-        enter(&telemetry, Stage::Destroy);
-        let destroyed = sandbox.destroy().await;
+        enter(&telemetry, Stage::Terminate);
+        let destroyed = sandbox
+            .destroy(&|step| match step {
+                TeardownStep::Terminated => enter(&telemetry, Stage::Wipe),
+                TeardownStep::Wiped => enter(&telemetry, Stage::Confirm),
+                TeardownStep::Confirmed => enter(&telemetry, Stage::Release),
+                TeardownStep::Released => telemetry.record(HostEvent::SandboxDestroyed),
+            })
+            .await;
         if let Err(error) = &destroyed {
             telemetry.record(HostEvent::TeardownFailed {
                 reason: error.to_string(),
             });
         }
         destroyed?;
-        enter(&telemetry, Stage::Confirmed);
         Ok(exported.unwrap_or_else(|error| Exported::Refused(error.to_string())))
     }
+}
+
+async fn launch(
+    driver: &dyn IsolationDriver,
+    identity: &RunIdentity,
+    limits: &ResourceLimits,
+    telemetry: &Telemetry,
+) -> Result<Box<dyn Sandbox>, RunError> {
+    enter(telemetry, Stage::Launch);
+    let began = Instant::now();
+    let launched = driver.launch(&identity.sandbox, limits).await;
+    let sandbox = launched.inspect_err(|error| fail(telemetry, &error.to_string()))?;
+    telemetry.record(HostEvent::SandboxReady {
+        start: sandbox.origin().to_owned(),
+        elapsed_ms: u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX),
+    });
+    Ok(sandbox)
 }
 
 async fn connect(

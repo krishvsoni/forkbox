@@ -4,6 +4,7 @@ use async_trait::async_trait;
 use forkbox_core::identity::SandboxId;
 use forkbox_core::isolation::IsolationTier;
 use forkbox_core::trust::Untrusted;
+use forkbox_protocol::sandbox::TeardownStep;
 use serde::Deserialize;
 use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -74,10 +75,14 @@ pub trait IsolationDriver: Send + Sync {
         id: &SandboxId,
         limits: &ResourceLimits,
     ) -> Result<Box<dyn Sandbox>, SandboxError>;
+
+    async fn sweep(&self) -> Result<Vec<String>, SandboxError>;
 }
 
 #[async_trait]
 pub trait Sandbox: Send + Sync {
+    fn origin(&self) -> &str;
+
     async fn import(&self, archive: Vec<u8>) -> Result<(), SandboxError>;
 
     async fn open(&self, kind: ChannelKind) -> Result<Channel, SandboxError>;
@@ -86,5 +91,8 @@ pub trait Sandbox: Send + Sync {
 
     async fn export(&mut self, path: &str, max_bytes: u64) -> Result<Exported, SandboxError>;
 
-    async fn destroy(&mut self) -> Result<(), SandboxError>;
+    async fn destroy(
+        &mut self,
+        report: &(dyn Fn(TeardownStep) + Send + Sync),
+    ) -> Result<(), SandboxError>;
 }

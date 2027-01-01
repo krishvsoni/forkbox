@@ -1,4 +1,6 @@
-use std::sync::Arc;
+mod state;
+
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use kvm_bindings::{CpuId, KVM_MAX_CPUID_ENTRIES, Msrs, kvm_cpuid_entry2, kvm_fpu, kvm_msr_entry};
 use kvm_ioctls::{Kvm, VcpuExit, VcpuFd, VmFd};
@@ -6,6 +8,8 @@ use kvm_ioctls::{Kvm, VcpuExit, VcpuFd, VmFd};
 use crate::Error;
 use crate::boot;
 use crate::bus::Bus;
+
+pub(crate) use state::CpuState;
 
 const HYPERVISOR: u32 = 1 << 31;
 const TSC_DEADLINE: u32 = 1 << 24;
@@ -26,8 +30,32 @@ pub(crate) struct Vcpu {
     fd: VcpuFd,
 }
 
+enum Exit {
+    Handled,
+    Interrupted,
+    Ended,
+}
+
 impl Vcpu {
-    pub(crate) fn new(kvm: &Kvm, vm: &VmFd, id: u8, count: u8, entry: u64) -> Result<Self, Error> {
+    pub(crate) fn boot(kvm: &Kvm, vm: &VmFd, id: u8, count: u8, entry: u64) -> Result<Self, Error> {
+        let cpu = Self::create(kvm, vm, id, count)?;
+        cpu.start_at(entry)?;
+        Ok(cpu)
+    }
+
+    pub(crate) fn restore(
+        kvm: &Kvm,
+        vm: &VmFd,
+        id: u8,
+        count: u8,
+        state: &CpuState,
+    ) -> Result<Self, Error> {
+        let cpu = Self::create(kvm, vm, id, count)?;
+        state.restore(&cpu.fd)?;
+        Ok(cpu)
+    }
+
+    fn create(kvm: &Kvm, vm: &VmFd, id: u8, count: u8) -> Result<Self, Error> {
         let fail = |action: &'static str| move |error| Error::Kvm(action, error);
         let fd = vm
             .create_vcpu(u64::from(id))
@@ -37,7 +65,12 @@ impl Vcpu {
             .map_err(fail("list CPU features"))?;
         shape_features(&mut features, id, count);
         fd.set_cpuid2(&features).map_err(fail("set CPU features"))?;
+        Ok(Self { fd })
+    }
 
+    fn start_at(&self, entry: u64) -> Result<(), Error> {
+        let fail = |action: &'static str| move |error| Error::Kvm(action, error);
+        let fd = &self.fd;
         let registers = [
             (MSR_MISC_ENABLE, FAST_STRINGS),
             (MSR_MTRR_DEFAULT, WRITE_BACK_ENABLED),
@@ -71,27 +104,48 @@ impl Vcpu {
                 *register = byte.cast_signed();
             }
         }
-        fd.set_lapic(&apic).map_err(fail("set the local APIC"))?;
-        Ok(Self { fd })
+        fd.set_lapic(&apic).map_err(fail("set the local APIC"))
     }
 
-    pub(crate) fn run(&mut self, bus: &Arc<Bus>) -> Result<(), Error> {
+    pub(crate) fn run(&mut self, bus: &Bus) -> Result<(), Error> {
+        while !matches!(self.step(bus)?, Exit::Ended) {}
+        Ok(())
+    }
+
+    pub(crate) fn run_until_paused(
+        mut self,
+        kvm: &Kvm,
+        bus: &Bus,
+        paused: &AtomicBool,
+    ) -> Result<CpuState, Error> {
+        let model_registers = state::model_registers(kvm)?;
         loop {
-            match self.fd.run() {
-                Ok(VcpuExit::MmioRead(address, data)) => bus.read(address, data)?,
-                Ok(VcpuExit::MmioWrite(address, data)) => bus.write(address, data)?,
-                Ok(VcpuExit::IoIn(port, data)) => bus.port_read(port, data),
-                Ok(VcpuExit::IoOut(port, data)) => {
-                    if bus.port_write(port, data)? {
-                        return Ok(());
-                    }
+            match self.step(bus)? {
+                Exit::Interrupted if paused.load(Ordering::Acquire) => {
+                    return CpuState::capture(&self.fd, &model_registers);
                 }
-                Ok(VcpuExit::Shutdown) => return Ok(()),
-                Ok(exit) => return Err(Error::Cpu(format!("{exit:?}"))),
-                Err(error) if matches!(error.errno(), EINTR | EAGAIN) => {}
-                Err(error) => return Err(Error::Kvm("run a virtual CPU", error)),
+                Exit::Handled | Exit::Interrupted => {}
+                Exit::Ended => return Err(Error::Cpu("the guest ended too early".into())),
             }
         }
+    }
+
+    fn step(&mut self, bus: &Bus) -> Result<Exit, Error> {
+        match self.fd.run() {
+            Ok(VcpuExit::MmioRead(address, data)) => bus.read(address, data)?,
+            Ok(VcpuExit::MmioWrite(address, data)) => bus.write(address, data)?,
+            Ok(VcpuExit::IoIn(port, data)) => bus.port_read(port, data),
+            Ok(VcpuExit::IoOut(port, data)) => {
+                if bus.port_write(port, data)? {
+                    return Ok(Exit::Ended);
+                }
+            }
+            Ok(VcpuExit::Shutdown) => return Ok(Exit::Ended),
+            Ok(exit) => return Err(Error::Cpu(format!("{exit:?}"))),
+            Err(error) if matches!(error.errno(), EINTR | EAGAIN) => return Ok(Exit::Interrupted),
+            Err(error) => return Err(Error::Kvm("run a virtual CPU", error)),
+        }
+        Ok(Exit::Handled)
     }
 }
 

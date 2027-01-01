@@ -29,7 +29,7 @@ pub(super) fn enter(layout: &Layout, role: Role, shape: &Shape) -> anyhow::Resul
     expose(&layout.asset(super::KERNEL), &inside(KERNEL), sealed)?;
     expose(&layout.asset(ROOTFS), &inside(ROOT_IMAGE), data)?;
     let access = match role {
-        Role::Sandbox => SAFE | MountFlags::NOEXEC,
+        Role::Sandbox | Role::Template => SAFE | MountFlags::NOEXEC,
         Role::Export => data,
     };
     expose(&layout.workspace(), &inside(WORKSPACE), access)?;

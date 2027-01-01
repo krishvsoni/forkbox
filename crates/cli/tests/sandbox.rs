@@ -70,5 +70,5 @@ fn repair_and_contain(trust: &str, tier: &str) {
     }
     assert!(host.contains(&format!("\"tier\":\"{tier}\"")));
     assert!(host.contains("egress_denied"));
-    assert!(host.contains("\"stage\":\"confirmed\""));
+    assert!(host.contains("\"event\":\"sandbox_destroyed\""));
 }

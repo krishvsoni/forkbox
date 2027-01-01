@@ -13,7 +13,7 @@ use forkbox_protocol::egress::{GUEST_TLS_PORT, PORT_SETTING};
 use forkbox_protocol::sandbox::{
     CONTAINER_WALL, CONTROL_PORT, DISK_VARIABLE, EGRESS_PORT, EXPORT_MODE, EXPORT_PORT,
     IMPORT_PORT, MEMORY_VARIABLE, MODE_VARIABLE, OPEN_FILES_VARIABLE, PIDS_VARIABLE, SANDBOX_MODE,
-    TMP_VARIABLE, WALL_VARIABLE,
+    TEMPLATE_MODE, TMP_VARIABLE, WALL_VARIABLE,
 };
 use rustix::io::Errno;
 use rustix::mount::{
@@ -23,8 +23,9 @@ use rustix::process::{Resource, Rlimit, WaitOptions, setrlimit, wait};
 use rustix::thread::set_no_new_privs;
 use vsock::{VMADDR_CID_ANY, VMADDR_CID_HOST, VsockListener, VsockStream};
 
-use super::{GuestError, WORKSPACE, agent, container};
+use super::{GuestError, WORKSPACE, agent, container, renewal};
 
+const SAFE: MountFlags = MountFlags::NOSUID.union(MountFlags::NODEV);
 const AGENT_USER: u32 = 10001;
 const CGROUP: &str = "/cgroup";
 const AGENT_CGROUP: &str = "/cgroup/agent";
@@ -42,7 +43,7 @@ const REAP_INTERVAL: Duration = Duration::from_millis(50);
 pub(super) fn boot() -> Result<(), GuestError> {
     let mode = std::env::var(MODE_VARIABLE).map_err(|_| GuestError::Usage)?;
     let services: &'static [(u32, &str)] = match mode.as_str() {
-        SANDBOX_MODE => &[
+        SANDBOX_MODE | TEMPLATE_MODE => &[
             (IMPORT_PORT, "import"),
             (EGRESS_PORT, "egress"),
             (CONTROL_PORT, "control"),
@@ -51,13 +52,12 @@ pub(super) fn boot() -> Result<(), GuestError> {
         _ => return Err(GuestError::Usage),
     };
     if std::env::var(WALL_VARIABLE).is_ok_and(|wall| wall == CONTAINER_WALL) {
+        if mode == SANDBOX_MODE {
+            renewal::identify()?;
+        }
         container::serve(services)?;
     } else {
-        prepare_machine(&mode)?;
-        for (port, role) in services {
-            let listener = VsockListener::bind_with_cid_port(VMADDR_CID_ANY, *port)?;
-            thread::spawn(move || serve(&listener, role));
-        }
+        start_machine(&mode, services)?;
     }
     loop {
         if !matches!(wait(WaitOptions::empty()), Ok(Some(_))) {
@@ -66,47 +66,62 @@ pub(super) fn boot() -> Result<(), GuestError> {
     }
 }
 
-fn prepare_machine(mode: &str) -> Result<(), GuestError> {
-    let safe = MountFlags::NOSUID | MountFlags::NODEV;
-    if mode == SANDBOX_MODE {
-        attach("proc", "/proc", "proc", safe | MountFlags::NOEXEC, "")?;
+fn start_machine(mode: &str, services: &'static [(u32, &str)]) -> Result<(), GuestError> {
+    prepare_kernel(mode)?;
+    let owner = if mode == TEMPLATE_MODE {
+        renewal::warm_up()?;
+        Some(renewal::wait_for_owner()?)
+    } else {
+        None
+    };
+    prepare_files(mode)?;
+    for (port, role) in services {
+        let listener = VsockListener::bind_with_cid_port(VMADDR_CID_ANY, *port)?;
+        thread::spawn(move || serve(&listener, role));
+    }
+    owner.map_or(Ok(()), renewal::confirm)
+}
+
+fn prepare_kernel(mode: &str) -> Result<(), GuestError> {
+    let options = SAFE | MountFlags::NOEXEC;
+    if mode != EXPORT_MODE {
+        attach("proc", "/proc", "proc", options, "")?;
         fs::write(PORT_SETTING, GUEST_TLS_PORT.to_string())?;
         unmount("/proc", UnmountFlags::empty())?;
     }
-    attach(
-        "proc",
-        "/proc",
-        "proc",
-        safe | MountFlags::NOEXEC,
-        "subset=pid",
-    )?;
+    attach("proc", "/proc", "proc", options, "subset=pid")?;
     match attach("dev", "/dev", "devtmpfs", MountFlags::NOSUID, "mode=0755") {
         Ok(()) | Err(Errno::BUSY) => {}
         Err(error) => return Err(std::io::Error::from(error).into()),
     }
-    limit_resources()?;
+    if mode != EXPORT_MODE {
+        let loopback = Command::new("/sbin/ip")
+            .args(["link", "set", "lo", "up"])
+            .status()?;
+        if !loopback.success() {
+            return Err(GuestError::Boot("cannot start loopback"));
+        }
+    }
+    limit_resources()
+}
+
+fn prepare_files(mode: &str) -> Result<(), GuestError> {
     let disk = std::env::var(DISK_VARIABLE).map_err(|_| GuestError::Usage)?;
     if mode == EXPORT_MODE {
-        let flags = safe | MountFlags::NOEXEC | MountFlags::RDONLY;
+        let flags = SAFE | MountFlags::NOEXEC | MountFlags::RDONLY;
         attach(&disk, WORKSPACE, "ext4", flags, "")?;
         return hide_devices();
     }
-    attach(&disk, WORKSPACE, "ext4", safe, "")?;
+    attach(&disk, WORKSPACE, "ext4", SAFE, "")?;
     hide_devices()?;
     let tmp = format!(
         "size={}m,nr_inodes={TMP_INODES},mode=1777",
         number(TMP_VARIABLE)?
     );
-    attach("tmp", "/tmp", "tmpfs", safe | MountFlags::NOEXEC, &tmp)?;
+    attach("tmp", "/tmp", "tmpfs", SAFE | MountFlags::NOEXEC, &tmp)?;
     let run = format!("size=1m,mode=0755,uid={AGENT_USER},gid={AGENT_USER}");
-    attach("run", "/run", "tmpfs", safe | MountFlags::NOEXEC, &run)?;
-    let loopback = Command::new("/sbin/ip")
-        .args(["link", "set", "lo", "up"])
-        .status()?;
-    if !loopback.success() {
-        return Err(GuestError::Boot("cannot start loopback"));
-    }
-    Ok(())
+    attach("run", "/run", "tmpfs", SAFE | MountFlags::NOEXEC, &run)?;
+    renewal::name_machine(&renewal::identify()?)
 }
 
 fn hide_devices() -> Result<(), GuestError> {
@@ -172,8 +187,7 @@ fn start(stream: &VsockStream, role: &str) -> std::io::Result<()> {
 }
 
 fn limit_resources() -> Result<(), GuestError> {
-    let safe = MountFlags::NOSUID | MountFlags::NODEV | MountFlags::NOEXEC;
-    attach("cgroup", CGROUP, "cgroup2", safe, "")?;
+    attach("cgroup", CGROUP, "cgroup2", SAFE | MountFlags::NOEXEC, "")?;
     fs::write(format!("{CGROUP}/cgroup.subtree_control"), "+memory +pids")?;
     fs::create_dir(AGENT_CGROUP)?;
     let memory = number(MEMORY_VARIABLE)?.saturating_sub(KERNEL_RESERVE_MIB) << 20;

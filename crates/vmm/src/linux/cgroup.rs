@@ -79,13 +79,8 @@ impl Cgroup {
         Ok(())
     }
 
-    pub(crate) fn remove_abandoned(age: Duration) {
-        for entry in fs::read_dir(PARENT).into_iter().flatten().flatten() {
-            let created = entry.metadata().and_then(|metadata| metadata.modified());
-            if created.is_ok_and(|time| time.elapsed().is_ok_and(|elapsed| elapsed > age)) {
-                let _ = fs::remove_dir(entry.path());
-            }
-        }
+    pub(crate) fn exists(&self) -> bool {
+        self.path.exists()
     }
 
     fn set(&self, file: &str, value: &str) -> anyhow::Result<()> {

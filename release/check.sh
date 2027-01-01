@@ -65,6 +65,17 @@ for trust in own trusted untrusted hostile; do
     exit 1
   fi
 done
+for name in first second; do
+  try 0 --source examples/fresh-start --script examples/plans/fresh-start.json
+  count 1 'leftovers=0;'
+  cat "$runs"/last/*/guest.untrusted.jsonl | grep -oE '(random|uuid|machine|name)=[^;]*' \
+    | sort -u > "$runs/$name"
+  [ "$(wc -l < "$runs/$name")" -eq 6 ] || { echo "the sandbox did not report itself" >&2; exit 1; }
+done
+if grep -qxFf "$runs/first" "$runs/second"; then
+  echo "two sandboxes share randomness or identity" >&2
+  exit 1
+fi
 try 2 --source examples/hostile-pr --script examples/plans/plant-hook.json
 try 0 --workflow documents --source examples/invoices --script examples/plans/documents.json
 try 0 --workflow message-triage --source examples/message --script examples/plans/message-triage.json

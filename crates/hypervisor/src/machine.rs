@@ -1,20 +1,24 @@
 use std::fs::File;
 use std::os::unix::net::UnixListener;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Barrier, Mutex};
-use std::thread;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use kvm_bindings::{KVM_PIT_SPEAKER_DUMMY, kvm_pit_config};
 use kvm_ioctls::{Kvm, VmFd};
 use rustix::event::{EventfdFlags, eventfd};
 use vmm_sys_util::eventfd::{EFD_CLOEXEC, EFD_NONBLOCK, EventFd};
+use vmm_sys_util::signal::{Killable, SIGRTMIN, register_signal_handler};
 
 use crate::Error;
 use crate::boot;
 use crate::bus::{Bus, DEVICE_BASE, DEVICE_SIZE};
 use crate::memory::GuestMemory;
 use crate::serial::Serial;
-use crate::vcpu::Vcpu;
+use crate::snapshot::{ChipState, MachineState, Snapshot, save_memory};
+use crate::vcpu::{CpuState, Vcpu};
 use crate::virtio::vsock::{Service, Vsock};
 use crate::virtio::{Backend, Block, Entropy, Slot};
 
@@ -24,17 +28,23 @@ const IDENTITY_MAP: u64 = 0xfffb_c000;
 const TASK_STATE: usize = 0xfffb_d000;
 const SERIAL_LINE: u32 = 4;
 const FIRST_DEVICE_LINE: u32 = 5;
+const PAUSE_DEADLINE: Duration = Duration::from_secs(5);
+const PAUSE_INTERVAL: Duration = Duration::from_millis(1);
 
 pub struct Disk {
     pub file: File,
     pub read_only: bool,
 }
 
+pub enum Start {
+    Boot { kernel: File, command_line: String },
+    Restore(Snapshot),
+}
+
 pub struct MachineConfig {
     pub cpus: u8,
     pub memory_mib: u32,
-    pub kernel: File,
-    pub command_line: String,
+    pub start: Start,
     pub disks: Vec<Disk>,
     pub channel: UnixListener,
     pub console: bool,
@@ -44,7 +54,8 @@ pub struct Machine {
     cpus: Vec<Vcpu>,
     bus: Arc<Bus>,
     service: Service,
-    _vm: VmFd,
+    vm: VmFd,
+    kvm: Kvm,
 }
 
 impl Machine {
@@ -57,7 +68,11 @@ impl Machine {
         }
         let kvm = Kvm::new().map_err(|error| Error::Kvm("open", error))?;
         let vm = create_vm(&kvm)?;
-        let memory = Arc::new(GuestMemory::new((config.memory_mib as usize) << 20)?);
+        let size = (config.memory_mib as usize) << 20;
+        let memory = Arc::new(match &config.start {
+            Start::Boot { .. } => GuestMemory::new(size)?,
+            Start::Restore(snapshot) => GuestMemory::copy_on_write(&snapshot.memory, size)?,
+        });
         memory.attach(&vm)?;
 
         let flags = EventfdFlags::NONBLOCK | EventfdFlags::CLOEXEC;
@@ -69,13 +84,13 @@ impl Machine {
         backends.push(Box::new(Entropy));
         backends.push(Box::new(Vsock::new(Arc::clone(&wake))));
 
-        let mut command_line = config.command_line;
+        let mut devices = String::new();
         let mut slots = Vec::new();
         for (index, backend) in (0u32..).zip(backends) {
             let line = FIRST_DEVICE_LINE + index;
             slots.push(Arc::new(Slot::new(backend, interrupt_line(&vm, line)?)));
             let address = DEVICE_BASE + u64::from(index) * DEVICE_SIZE;
-            command_line += &format!(" virtio_mmio.device=4K@{address:#x}:{line}");
+            devices += &format!(" virtio_mmio.device=4K@{address:#x}:{line}");
         }
         let channel = slots
             .last()
@@ -88,12 +103,33 @@ impl Machine {
             channel,
         );
 
-        let entry = boot::load_kernel(&memory, &config.kernel)?;
-        boot::write_tables(&memory, &command_line)?;
-        boot::describe_processors(&memory, config.cpus)?;
-        let cpus = (0..config.cpus)
-            .map(|id| Vcpu::new(&kvm, &vm, id, config.cpus, entry))
-            .collect::<Result<_, _>>()?;
+        let (cpus, service): (Result<Vec<Vcpu>, Error>, Service) = match config.start {
+            Start::Boot {
+                kernel,
+                command_line,
+            } => {
+                let entry = boot::load_kernel(&memory, &kernel)?;
+                boot::write_tables(&memory, &(command_line + &devices))?;
+                boot::describe_processors(&memory, config.cpus)?;
+                let boot = |id| Vcpu::boot(&kvm, &vm, id, config.cpus, entry);
+                ((0..config.cpus).map(boot).collect(), service)
+            }
+            Start::Restore(snapshot) => {
+                let state = MachineState::load(&snapshot.state)?;
+                let matches = state.cpus.len() == usize::from(config.cpus)
+                    && state.devices.len() == slots.len();
+                if !matches {
+                    return Err(Error::Snapshot("the saved machine has another shape"));
+                }
+                for (slot, saved) in slots.iter().zip(state.devices) {
+                    slot.lock().restore(saved)?;
+                }
+                let restore = |(id, cpu)| Vcpu::restore(&kvm, &vm, id, config.cpus, cpu);
+                let cpus = (0..config.cpus).zip(&state.cpus).map(restore).collect();
+                state.chips.restore(&vm)?;
+                (cpus, service.resumed()?)
+            }
+        };
         let serial = if config.console {
             let line = interrupt_line(&vm, SERIAL_LINE)?;
             Some(Mutex::new(Serial::new(line)))
@@ -101,15 +137,61 @@ impl Machine {
             None
         };
         Ok(Self {
-            cpus,
+            cpus: cpus?,
             bus: Arc::new(Bus {
                 memory,
                 slots,
                 serial,
             }),
             service,
-            _vm: vm,
+            vm,
+            kvm,
         })
+    }
+
+    pub fn capture(
+        self,
+        parked: impl FnOnce() -> Result<(), Error>,
+        target: &Snapshot,
+    ) -> Result<(), Error> {
+        register_signal_handler(SIGRTMIN(), ignore)
+            .map_err(|_| Error::Snapshot("the pause signal is not available"))?;
+        let paused = Arc::new(AtomicBool::new(false));
+        let kvm = Arc::new(self.kvm);
+        let mut cpus = Vec::new();
+        for cpu in self.cpus {
+            let (kvm, bus) = (Arc::clone(&kvm), Arc::clone(&self.bus));
+            let paused = Arc::clone(&paused);
+            cpus.push(thread::spawn(move || {
+                cpu.run_until_paused(&kvm, &bus, &paused)
+            }));
+        }
+        thread::spawn(move || self.service.run());
+        parked()?;
+        paused.store(true, Ordering::Release);
+        let deadline = Instant::now() + PAUSE_DEADLINE;
+        while !cpus.iter().all(JoinHandle::is_finished) {
+            if Instant::now() >= deadline {
+                return Err(Error::Snapshot("a virtual CPU does not pause"));
+            }
+            for cpu in cpus.iter().filter(|cpu| !cpu.is_finished()) {
+                let _ = cpu.kill(SIGRTMIN());
+            }
+            thread::sleep(PAUSE_INTERVAL);
+        }
+        let joined = |cpu: JoinHandle<Result<CpuState, Error>>| {
+            cpu.join()
+                .unwrap_or_else(|_| Err(Error::Cpu("thread panicked".into())))
+        };
+        let cpus = cpus.into_iter().map(joined).collect::<Result<_, _>>()?;
+        let held: Vec<_> = self.bus.slots.iter().map(|slot| slot.lock()).collect();
+        let state = MachineState {
+            cpus,
+            devices: held.iter().map(|transport| transport.capture()).collect(),
+            chips: ChipState::capture(&self.vm)?,
+        };
+        save_memory(&self.bus.memory, &target.memory)?;
+        state.save(&target.state)
     }
 
     pub fn run<E: From<Error>>(self, lock_down: impl FnOnce() -> Result<(), E>) -> Result<(), E> {
@@ -158,6 +240,8 @@ impl Drop for Report {
         }
     }
 }
+
+extern "C" fn ignore(_: libc::c_int, _: *mut libc::siginfo_t, _: *mut libc::c_void) {}
 
 fn create_vm(kvm: &Kvm) -> Result<VmFd, Error> {
     let vm = kvm

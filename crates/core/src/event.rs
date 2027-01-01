@@ -15,8 +15,10 @@ pub enum Stage {
     Stop,
     Revoke,
     Export,
-    Destroy,
-    Confirmed,
+    Terminate,
+    Wipe,
+    Confirm,
+    Release,
     Publish,
 }
 
@@ -32,6 +34,11 @@ pub enum HostEvent {
     StageEntered {
         stage: Stage,
     },
+    SandboxReady {
+        start: String,
+        elapsed_ms: u64,
+    },
+    SandboxDestroyed,
     SourceImported {
         files: usize,
         skipped_symlinks: usize,

@@ -19,7 +19,9 @@ pub enum Command {
     #[command(about = "Run one agent task in one disposable sandbox")]
     Run(Box<RunOptions>),
     #[command(about = "Compare the isolation tiers and show which ones work here")]
-    Tiers(TierOptions),
+    Tiers(PolicyOptions),
+    #[command(about = "Remove sandboxes that a crash left behind, then free their share")]
+    Sweep(PolicyOptions),
 }
 
 #[derive(Args)]
@@ -65,7 +67,7 @@ pub struct RunOptions {
 }
 
 #[derive(Args)]
-pub struct TierOptions {
+pub struct PolicyOptions {
     #[arg(long, default_value_os_t = harness(), help = "Folder with the policies")]
     pub harness: PathBuf,
 }

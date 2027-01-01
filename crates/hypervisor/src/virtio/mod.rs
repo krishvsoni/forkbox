@@ -17,7 +17,7 @@ use crate::memory::GuestMemory;
 pub(crate) use block::Block;
 pub(crate) use entropy::Entropy;
 pub(crate) use queue::Queue;
-pub(crate) use transport::Transport;
+pub(crate) use transport::{Transport, TransportState};
 
 pub(crate) struct Identity {
     pub device: u32,

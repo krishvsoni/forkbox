@@ -32,6 +32,7 @@ done
 find "$work" -xdev -type f -perm /6000 -exec chmod a-s {} +
 mkdir -p "$work/workspace" "$work/cgroup"
 ln -sf /run/hosts "$work/etc/hosts"
+ln -sf /run/machine-id "$work/etc/machine-id"
 echo 'sandbox:x:10001:10001::/workspace/home:/sbin/nologin' >> "$work/etc/passwd"
 echo 'sandbox:x:10001:' >> "$work/etc/group"
 install -m 0755 "$guest" "$work/usr/local/bin/forkbox-guest"

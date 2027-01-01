@@ -6,6 +6,7 @@ use super::Role;
 use super::cgroup::Cgroup;
 
 const JAIL_USER_BASE: u32 = 200_000;
+const ID_LENGTH: usize = 20;
 
 pub(crate) struct Layout {
     root: PathBuf,
@@ -25,6 +26,33 @@ pub(crate) fn parse_id(raw: &str) -> Result<String, String> {
 impl Layout {
     pub(crate) fn new(root: PathBuf, id: String) -> Self {
         Self { root, id }
+    }
+
+    pub(crate) fn of(&self, id: &str) -> Self {
+        Self::new(self.root.clone(), id.to_owned())
+    }
+
+    pub(crate) fn id_in(name: &str) -> Option<String> {
+        let id = name.get(..ID_LENGTH)?;
+        let is_whole = matches!(name.as_bytes().get(ID_LENGTH), None | Some(b'-'));
+        let known = parse_id(&id.replacen('-', "_", 1)).ok()?;
+        (is_whole && known == id).then_some(known)
+    }
+
+    pub(crate) fn ledger(&self) -> PathBuf {
+        self.root.join("ledger")
+    }
+
+    pub(crate) fn snapshots(&self) -> PathBuf {
+        self.root.join("snapshots")
+    }
+
+    pub(crate) fn snapshot(&self, name: &str) -> PathBuf {
+        self.snapshots().join(name)
+    }
+
+    pub(crate) fn blank_disk(&self) -> PathBuf {
+        self.jail(Role::Template).join("blank")
     }
 
     pub(crate) fn asset(&self, name: &str) -> PathBuf {
@@ -67,6 +95,7 @@ impl Layout {
         let suffix = match role {
             Role::Sandbox => "run",
             Role::Export => "export",
+            Role::Template => "template",
         };
         format!("{}-{suffix}", self.id)
     }
@@ -93,13 +122,34 @@ impl Layout {
     }
 
     pub(crate) fn leftovers(&self) -> Vec<PathBuf> {
-        [
-            self.jail(Role::Sandbox),
-            self.jail(Role::Export),
-            self.state(),
-        ]
-        .into_iter()
-        .filter(|path| Path::exists(path))
-        .collect()
+        Role::ALL
+            .iter()
+            .map(|role| self.jail(*role))
+            .chain([self.state()])
+            .filter(|path| Path::exists(path))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_sandbox_names_are_recognised() {
+        let id = "sbx-0123456789abcdef";
+        for name in ["sbx-0123456789abcdef", "sbx-0123456789abcdef-export"] {
+            assert_eq!(Layout::id_in(name).as_deref(), Some(id));
+        }
+        for name in [
+            "",
+            "turn",
+            "sbx-0123456789abcde",
+            "sbx-0123456789abcdeff",
+            "sbx_0123456789abcdef",
+            "../../../etc/passwd/x",
+        ] {
+            assert_eq!(Layout::id_in(name), None, "{name}");
+        }
     }
 }

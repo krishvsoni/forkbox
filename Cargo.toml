@@ -29,7 +29,7 @@ globset = { version = "0.4", features = ["serde1"] }
 http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
-kvm-bindings = { version = "0.14", features = ["fam-wrappers"] }
+kvm-bindings = { version = "0.14", features = ["fam-wrappers", "serde"] }
 kvm-ioctls = "0.25"
 libc = "0.2"
 memchr = "2"
@@ -40,7 +40,7 @@ regex = "1"
 regorus = { version = "0.15", default-features = false, features = ["arc", "regex"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 ring = "0.17"
-rustix = { version = "1", features = ["event", "fs", "mm", "mount", "net", "process", "rand", "system", "thread"] }
+rustix = { version = "1", features = ["event", "fs", "mm", "mount", "net", "process", "rand", "system", "thread", "time"] }
 schemars = "1"
 seccompiler = "0.5"
 secrecy = "0.10"
