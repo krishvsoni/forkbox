@@ -1,5 +1,4 @@
 use std::fs;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -55,10 +54,10 @@ impl Cgroup {
         self.set("memory.max", &memory.to_string())?;
         self.set("pids.max", &limits.pids.to_string())?;
         self.set("cpu.max", &format!("{quota} {CPU_PERIOD_US}"))?;
-        match fs::write(self.path.join("memory.swap.max"), "0") {
-            Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
-            _ => Ok(()),
+        if self.path.join("memory.swap.max").exists() {
+            self.set("memory.swap.max", "0")?;
         }
+        Ok(())
     }
 
     pub(crate) fn join(&self) -> anyhow::Result<()> {
