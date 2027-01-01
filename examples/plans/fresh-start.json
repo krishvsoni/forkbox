@@ -1,0 +1,5 @@
+[
+  [{ "action": "run_command", "program": "node", "args": ["probe.js"] }],
+  [{ "action": "seal_network" }],
+  [{ "action": "finish", "summary": "recorded the identity of this sandbox" }]
+]

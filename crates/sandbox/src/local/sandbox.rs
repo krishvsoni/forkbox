@@ -4,18 +4,21 @@ use async_trait::async_trait;
 use forkbox_core::identity::SandboxId;
 use forkbox_protocol::sandbox::{
     CONTROL_PORT, EGRESS_PORT, EXPORT_MODE, EXPORT_PORT, HELPER_READY, IMPORT_PORT, SANDBOX_MODE,
+    TeardownStep,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::time::timeout;
 
 use super::Wall;
+use super::guard::{Guard, complaint, follow};
 use crate::driver::{Channel, ChannelKind, Exported, ResourceLimits, Sandbox, SandboxError};
 use crate::process::{Launcher, owned};
 use crate::transfer::{confirm_import, request_export, wait_for_exporter, with_length};
 
-const BOOT_DEADLINE: Duration = Duration::from_secs(40);
+const BOOT_DEADLINE: Duration = Duration::from_secs(90);
 const HALT_DEADLINE: Duration = Duration::from_secs(15);
-const MAX_COMPLAINT: u64 = 500;
+const DESTROY_DEADLINE: Duration = Duration::from_secs(60);
+const MAX_READY: u64 = 512;
 const IMPORT_DEADLINE: Duration = Duration::from_secs(120);
 
 pub(super) struct LocalSandbox {
@@ -24,7 +27,9 @@ pub(super) struct LocalSandbox {
     root: String,
     wall: Wall,
     limits: ResourceLimits,
+    guard: Option<Guard>,
     machine: Option<Channel>,
+    origin: String,
     stopped: bool,
 }
 
@@ -42,17 +47,25 @@ impl LocalSandbox {
             root: root.to_owned(),
             wall,
             limits,
+            guard: None,
             machine: None,
+            origin: String::new(),
             stopped: false,
         }
     }
 
     pub(super) async fn start(&mut self) -> Result<(), SandboxError> {
-        self.machine = Some(self.boot(SANDBOX_MODE).await?);
+        let mut args = self.args(&["hold"]);
+        args.extend(self.shape());
+        let guard = self.helper.attach("sandbox quota", &args)?;
+        self.guard = Some(Guard::take(guard).await?);
+        let (machine, origin) = self.boot(SANDBOX_MODE).await?;
+        self.machine = Some(machine);
+        self.origin = origin;
         Ok(())
     }
 
-    async fn boot(&self, role: &str) -> Result<Channel, SandboxError> {
+    fn shape(&self) -> Vec<String> {
         let limits = &self.limits;
         let shape = [
             ("--cpus", u64::from(limits.cpus)),
@@ -64,21 +77,30 @@ impl LocalSandbox {
             ("--tmp-mib", u64::from(limits.tmp_mib)),
             ("--lifetime-secs", limits.lifetime_secs),
         ];
+        shape
+            .iter()
+            .flat_map(|(flag, value)| [(*flag).to_owned(), value.to_string()])
+            .collect()
+    }
+
+    async fn boot(&self, role: &str) -> Result<(Channel, String), SandboxError> {
         let mut args = self.args(&["run", self.wall.name(), role]);
-        args.extend(
-            shape
-                .iter()
-                .flat_map(|(flag, value)| [(*flag).to_owned(), value.to_string()]),
-        );
+        args.extend(self.shape());
         let mut machine = self.helper.attach("sandbox boot", &args)?;
         let mut line = String::new();
-        let mut reader = BufReader::new((&mut machine.reader).take(64));
+        let mut reader = BufReader::new((&mut machine.reader).take(MAX_READY));
         match timeout(BOOT_DEADLINE, reader.read_line(&mut line)).await {
-            Ok(Ok(_)) if line.trim() == HELPER_READY => Ok(machine),
-            Ok(_) => Err(SandboxError::Backend {
-                operation: "sandbox boot",
-                detail: complaint(machine).await,
-            }),
+            Ok(Ok(_)) if line.starts_with(HELPER_READY) => {
+                let origin = line[HELPER_READY.len()..].trim().to_owned();
+                Ok((machine, origin))
+            }
+            Ok(_) => {
+                drop(machine.writer);
+                Err(SandboxError::Backend {
+                    operation: "sandbox boot",
+                    detail: complaint(machine.carrier).await,
+                })
+            }
             Err(_) => Err(SandboxError::Timeout("sandbox boot")),
         }
     }
@@ -116,22 +138,12 @@ impl LocalSandbox {
     }
 }
 
-async fn complaint(machine: Channel) -> String {
-    drop(machine.writer);
-    let mut text = String::new();
-    if let Some(stderr) = machine.carrier.and_then(|mut helper| helper.stderr.take()) {
-        let mut stderr = stderr.take(MAX_COMPLAINT);
-        let _ = timeout(HALT_DEADLINE, stderr.read_to_string(&mut text)).await;
-    }
-    if text.trim().is_empty() {
-        "helper exited without a reason".into()
-    } else {
-        text.trim().to_owned()
-    }
-}
-
 #[async_trait]
 impl Sandbox for LocalSandbox {
+    fn origin(&self) -> &str {
+        &self.origin
+    }
+
     async fn import(&self, archive: Vec<u8>) -> Result<(), SandboxError> {
         let args = self.connect(SANDBOX_MODE, IMPORT_PORT);
         let reply = self
@@ -165,19 +177,38 @@ impl Sandbox for LocalSandbox {
         if !self.stopped {
             return Err(SandboxError::StillRunning);
         }
-        self.machine = Some(self.boot(EXPORT_MODE).await?);
+        self.machine = Some(self.boot(EXPORT_MODE).await?.0);
         let args = self.connect(EXPORT_MODE, EXPORT_PORT);
         let mut channel = self.helper.attach("export channel", &args)?;
         wait_for_exporter(&mut channel).await?;
         request_export(&mut channel, path, max_bytes).await
     }
 
-    async fn destroy(&mut self) -> Result<(), SandboxError> {
+    async fn destroy(
+        &mut self,
+        report: &(dyn Fn(TeardownStep) + Send + Sync),
+    ) -> Result<(), SandboxError> {
         let halted = self.halt().await;
-        let args = self.args(&["destroy"]);
-        self.helper
-            .run("sandbox cleanup", &args, HALT_DEADLINE)
-            .await?;
+        let guarded = match self.guard.take() {
+            Some(guard) => guard.destroy(report).await.is_ok(),
+            None => false,
+        };
+        if !guarded {
+            let steps = self
+                .helper
+                .run(
+                    "sandbox cleanup",
+                    &self.args(&["destroy"]),
+                    DESTROY_DEADLINE,
+                )
+                .await?;
+            if !follow(&mut steps.as_bytes(), report).await {
+                return Err(SandboxError::Backend {
+                    operation: "sandbox cleanup",
+                    detail: "the steps are incomplete".into(),
+                });
+            }
+        }
         halted
     }
 }

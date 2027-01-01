@@ -10,9 +10,7 @@ use anyhow::{Context, bail};
 use forkbox_confine::workload;
 use forkbox_hypervisor::close_inherited;
 use forkbox_protocol::egress::{GUEST_TLS_PORT, PORT_SETTING};
-use forkbox_protocol::sandbox::{
-    CONTAINER_WALL, EXPORT_MODE, MODE_VARIABLE, SANDBOX_MODE, WALL_VARIABLE,
-};
+use forkbox_protocol::sandbox::{CONTAINER_WALL, MODE_VARIABLE, WALL_VARIABLE};
 use rustix::process::{Signal, set_parent_process_death_signal};
 
 use super::cgroup::Cgroup;
@@ -23,7 +21,6 @@ use super::{CONSOLE_VARIABLE, ROOTFS, Role, Wall, leave_host, privileges};
 const HOST_AGENT: &str = "forkbox-guest";
 const PROCESS_AGENT: &str = "/forkbox-guest";
 const CONTAINER_AGENT: &str = "/usr/local/bin/forkbox-guest";
-const HOSTNAME: &[u8] = b"sandbox";
 
 pub(crate) fn check(layout: &Layout, wall: Wall) -> anyhow::Result<()> {
     Cgroup::check()?;
@@ -59,7 +56,7 @@ pub(crate) fn become_contained(
         bail!("only the first process of a container may enter it");
     }
     set_parent_process_death_signal(Some(Signal::KILL))?;
-    rustix::system::sethostname(HOSTNAME)?;
+    rustix::system::sethostname(layout.id().as_bytes())?;
     std::fs::write(PORT_SETTING, GUEST_TLS_PORT.to_string())
         .context("cannot open the proxy port")?;
     filesystem::enter(layout, wall, role, shape)?;
@@ -73,10 +70,6 @@ pub(crate) fn become_contained(
             bail!("cannot start loopback");
         }
     }
-    let mode = match role {
-        Role::Sandbox => SANDBOX_MODE,
-        Role::Export => EXPORT_MODE,
-    };
     let console = std::env::var_os(CONSOLE_VARIABLE).is_some();
     let mut agent = Command::new(match wall {
         Wall::Process => PROCESS_AGENT,
@@ -85,7 +78,7 @@ pub(crate) fn become_contained(
     agent
         .env_clear()
         .env(WALL_VARIABLE, CONTAINER_WALL)
-        .env(MODE_VARIABLE, mode)
+        .env(MODE_VARIABLE, role.name())
         .current_dir("/")
         .stdout(Stdio::null())
         .stderr(if console {

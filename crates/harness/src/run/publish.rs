@@ -88,12 +88,8 @@ impl Publisher<'_> {
             )),
             link: None,
         };
-        enter(&telemetry, Stage::Launch);
-        let launched = self
-            .driver
-            .launch(&identity.sandbox, &self.plan.config.resources)
-            .await;
-        let mut sandbox = launched.inspect_err(|error| fail(&telemetry, &error.to_string()))?;
+        let resources = &self.plan.config.resources;
+        let mut sandbox = launch(self.driver, &identity, resources, &telemetry).await?;
         let commands = commands(self.target, &self.identity.run);
         let pushed = tokio::select! {
             outcome = timeout(DEADLINE, session.push_branch(sandbox.as_ref(), patch, &commands)) => {

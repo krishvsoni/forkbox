@@ -1,3 +1,5 @@
+use serde::{Deserialize, Serialize};
+
 use super::{Identity, Queue, Signal};
 use crate::Error;
 
@@ -23,7 +25,40 @@ pub(crate) struct Transport {
     pub queues: Vec<Queue>,
 }
 
+#[derive(Serialize, Deserialize)]
+pub(crate) struct TransportState {
+    device: u32,
+    accepted: u64,
+    status: u32,
+    pending: u32,
+    queues: Vec<Queue>,
+}
+
 impl Transport {
+    pub(crate) fn capture(&self) -> TransportState {
+        TransportState {
+            device: self.identity.device,
+            accepted: self.accepted,
+            status: self.status,
+            pending: self.pending,
+            queues: self.queues.clone(),
+        }
+    }
+
+    pub(crate) fn restore(&mut self, state: TransportState) -> Result<(), Error> {
+        let same_shape = state.device == self.identity.device
+            && state.queues.len() == self.identity.queues
+            && state.accepted & !(self.identity.features | MODERN) == 0;
+        if !same_shape {
+            return Err(Error::Snapshot("the saved devices are different"));
+        }
+        self.accepted = state.accepted;
+        self.status = state.status;
+        self.pending = state.pending;
+        self.queues = state.queues;
+        Ok(())
+    }
+
     pub(crate) fn new(identity: Identity, lines: Vec<Box<dyn Signal>>) -> Self {
         Self {
             queues: vec![Queue::default(); identity.queues],

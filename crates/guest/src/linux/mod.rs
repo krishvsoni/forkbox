@@ -1,11 +1,13 @@
 mod container;
 mod control;
 mod egress;
+mod entropy;
 mod exec;
 mod export;
 mod import;
 mod init;
 mod leftovers;
+mod renewal;
 
 use std::process::{Command, ExitCode};
 

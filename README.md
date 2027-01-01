@@ -80,7 +80,7 @@ The agent proposes, fixed rules decide, and a separate machine does the work. [R
 - [x] Command policy, network allowlist and result checks
 - [x] JavaScript projects, documents, message triage and private data
 - [x] One-command install on Linux
-- [ ] Fast start from snapshots
+- [x] Fast, clean start from a saved base, and cleanup after crashes
 - [ ] `fork()`: try many ideas from one starting point, keep the best
 - [ ] `rollback()`: return to the last good state
 - [ ] Tool permissions that change with each step, with human approval

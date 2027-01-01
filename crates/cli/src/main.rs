@@ -25,7 +25,8 @@ const GIT_TOKEN_VARIABLE: &str = "FORKBOX_GIT_TOKEN";
 async fn main() -> ExitCode {
     let options = match Cli::parse().command {
         Command::Run(options) => *options,
-        Command::Tiers(options) => return tiers::show(&options).await,
+        Command::Tiers(options) => return finish(tiers::show(&options).await),
+        Command::Sweep(options) => return finish(tiers::sweep(&options).await),
     };
     match run(options).await {
         Ok(report) => {
@@ -39,6 +40,16 @@ async fn main() -> ExitCode {
                 _ => ExitCode::from(2),
             }
         }
+        Err(error) => {
+            eprintln!("forkbox: {error:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn finish(result: anyhow::Result<()>) -> ExitCode {
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("forkbox: {error:#}");
             ExitCode::FAILURE

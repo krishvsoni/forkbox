@@ -16,7 +16,7 @@ sequenceDiagram
     participant X as Artifact gate
 
     Note over A,V: isolation.rego must accept the sandbox first
-    G->>V: boot a fresh VM and copy the source in
+    G->>V: restore a clean VM, renew it and copy the source in
     rect rgb(239, 245, 253)
         Note over A,E: Install phase
         A->>G: propose a command
@@ -37,7 +37,7 @@ sequenceDiagram
         Note over V,X: Teardown
         G-xV: stop the VM and revoke its token
         V->>X: one file, read through a second, clean VM
-        G-xV: delete the disk and confirm it is gone
+        G-xV: end the VM, delete the disk, confirm, then free its share
         Note over X: check the patch,<br/>deliver it as untrusted
     end
 ```
@@ -109,13 +109,24 @@ The sandbox is a microVM unless the operator trusts the code more. See [isolatio
 
 **A failed control exchange ends the session.** After a timeout or a malformed reply the stream position is unknown, so the daemon refuses further calls and the run is torn down.
 
-**Teardown order is fixed.** Stop, revoke, export, destroy, confirm. A run whose cleanup cannot be confirmed is an error even if its patch was fine.
+**Every microVM starts from the same clean base, once.** The first run boots a template VM, starts each runtime once to warm the cache, and freezes it before any disk, source, name or key is attached. Later runs map that memory copy-on-write, so nothing a tenant does can reach the base. The base is rebuilt when the engine, kernel, system disk, VM size or host boot changes. If it cannot be built, the run boots normally and the record says why. A used VM is never put back.
+
+**A restored VM proves it is renewed before it can be used.** Copies of one memory image would otherwise produce the same keys and nonces. The engine sends a fresh seed and the time. The guest also reads its hardware random source, past anything that was buffered in the image, then forces the kernel to reseed. Only after that does it mount the new disk, take a new name and machine id, and open the source, network and command channels. A VM that skips this has no open channel, so the run stops.
+
+**Teardown has seven steps and one order.** Stop, revoke, export, terminate, wipe, confirm, release. The helper reports each step as it finishes, and the host accepts them only in that order. A run whose cleanup cannot be confirmed is an error even if its patch was fine.
+
+**A share is freed last.** A ledger on the host holds the CPUs, memory and slot of every sandbox. A new one is refused when its share does not fit. A cleanup that hangs keeps its share, so the machine is never promised twice.
+
+**A crash is cleaned up from outside.** A separate guard process holds each share. When the command that owns it disappears, the guard removes the sandbox and then frees the share. If the guard dies too, its lock falls, and the next run or `forkbox sweep` does the same work. The proxy and its tokens live in the command itself, so they end with it. Leased keys that could not be revoked expire on their own.
 
 ## Known limits
 
 - The microVM has been tested on WSL2 only, where KVM is nested.
 - The engine is new and has had no outside security review. A flaw in it or in KVM would weaken the wall, which is why the network, key and patch checks sit outside the VM.
 - The engine runs on x86-64 only.
+- Only the microVM is restored from a base. The other tiers start fresh each time.
+- Restored VMs share one kernel memory layout until the base is rebuilt. Random numbers, names and ids are not shared.
+- The ledger covers one machine and one install folder. The short-lived template and helper VMs are not counted as their own share.
 - A process and a container share the host kernel. They are only offered for code the operator vouches for.
 - The user-space kernel tier is slow and new. Its kernel is the real Linux, so a bug there gives control of an unprivileged, filtered process, not of the host.
 - Command output reaches the model. The artifact gate guards what lands on disk, not what the model reads.
@@ -137,7 +148,7 @@ The design has eight parts. The overview above is the first, and it is complete.
 | 4 Export | All five steps, helper machine, patch policy in Rego | - |
 | 5 Egress | All five proxy steps, HTTPS opened at the proxy, offline test phase | Streaming bodies, HTTP/2 towards the guest |
 | 6 Credentials | Five checks, read-only routes, branch-aware Git push for `cred_git_rw`, keys leased per run and revoked | Other vaults, such as the cloud providers' own |
-| 7 Lifecycle | Ordered teardown, confirmation | Snapshot restore, RNG re-seed, quota ledger, fork |
+| 7 Lifecycle | Clean restore, renewal, seven teardown steps, quota ledger, crash cleanup | - |
 | 8 Observability | Four denial types with run and turn | Metrics, teardown health |
 
 The agent can never push. Only the separate publishing sandbox can, and only to one new branch.

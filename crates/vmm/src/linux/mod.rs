@@ -1,13 +1,17 @@
 mod bridge;
 mod cgroup;
 mod container;
+mod guard;
 mod jail;
 mod layout;
+mod ledger;
 mod machine;
 mod mounts;
 mod privileges;
 mod shape;
+mod snapshots;
 mod supervise;
+mod teardown;
 mod user_kernel;
 
 use std::path::PathBuf;
@@ -16,7 +20,8 @@ use std::process::{Child, ExitCode, Stdio};
 use anyhow::Context;
 use clap::{Parser, Subcommand, ValueEnum};
 use forkbox_protocol::sandbox::{
-    CONTAINER_WALL, MICRO_VM_WALL, PROCESS_WALL, USER_SPACE_KERNEL_WALL,
+    CONTAINER_WALL, EXPORT_MODE, MICRO_VM_WALL, PROCESS_WALL, SANDBOX_MODE, TEMPLATE_MODE,
+    USER_SPACE_KERNEL_WALL,
 };
 use rustix::thread::UnshareFlags;
 
@@ -42,6 +47,19 @@ struct Cli {
 pub(crate) enum Role {
     Sandbox,
     Export,
+    Template,
+}
+
+impl Role {
+    pub(crate) const ALL: [Self; 3] = [Self::Sandbox, Self::Export, Self::Template];
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Sandbox => SANDBOX_MODE,
+            Self::Export => EXPORT_MODE,
+            Self::Template => TEMPLATE_MODE,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -64,7 +82,7 @@ impl Wall {
 
     pub(crate) fn for_role(self, layout: &Layout, role: Role) -> anyhow::Result<Self> {
         let shares_host_kernel = matches!(self, Self::Process | Self::Container);
-        if role == Role::Sandbox || !shares_host_kernel {
+        if role != Role::Export || !shares_host_kernel {
             return Ok(self);
         }
         if machine::check(layout).is_ok() {
@@ -81,6 +99,11 @@ enum Command {
     Check {
         wall: Wall,
     },
+    Hold {
+        #[command(flatten)]
+        shape: Shape,
+    },
+    Sweep,
     Run {
         wall: Wall,
         role: Role,
@@ -91,6 +114,8 @@ enum Command {
     Machine {
         wall: Wall,
         role: Role,
+        #[arg(long, value_parser = snapshots::parse_name)]
+        snapshot: Option<String>,
         #[command(flatten)]
         shape: Shape,
     },
@@ -108,6 +133,7 @@ enum Command {
     Destroy,
 }
 
+pub(crate) const RUN: &str = "run";
 pub(crate) const MACHINE: &str = "machine";
 pub(crate) const CONTAINED: &str = "contained";
 pub(crate) const ROOTFS: &str = "rootfs.squashfs";
@@ -135,19 +161,29 @@ fn dispatch(cli: Cli) -> anyhow::Result<()> {
             Wall::MicroVm => machine::check(&layout),
         };
     }
+    if let Command::Sweep = cli.command {
+        let layout = Layout::new(cli.root, String::new());
+        return supervised(&layout, &Command::Sweep);
+    }
     let layout = Layout::new(cli.root, cli.id.context("--id is required")?);
     let mut command = cli.command;
-    if let Command::Run { shape, .. }
+    if let Command::Hold { shape }
+    | Command::Run { shape, .. }
     | Command::Machine { shape, .. }
     | Command::Contained { shape, .. } = &mut command
     {
         shape.fit()?;
     }
     match &command {
-        Command::Machine { wall, role, shape } => match wall {
+        Command::Machine {
+            wall,
+            role,
+            snapshot,
+            shape,
+        } => match wall {
             Wall::Process | Wall::Container => container::become_container(&layout, *role),
             Wall::UserSpaceKernel => user_kernel::become_host(&layout, *role),
-            Wall::MicroVm => machine::become_machine(&layout, *role, shape),
+            Wall::MicroVm => machine::become_machine(&layout, *role, shape, snapshot.as_deref()),
         },
         Command::Contained { wall, role, shape } => match wall {
             Wall::UserSpaceKernel => user_kernel::become_kernel(&layout, *role, shape),
@@ -188,7 +224,9 @@ fn supervised(layout: &Layout, command: &Command) -> anyhow::Result<()> {
         match command {
             Command::Run { wall, role, shape } => supervise::run(layout, *wall, *role, shape).await,
             Command::Connect { role, port } => bridge::stdio(&layout.socket(*role), *port).await,
-            Command::Destroy => supervise::destroy(layout).await,
+            Command::Hold { shape } => guard::hold(layout, shape).await,
+            Command::Sweep => guard::sweep_all(layout).await,
+            Command::Destroy => guard::destroy_now(layout).await,
             Command::Check { .. } | Command::Machine { .. } | Command::Contained { .. } => Ok(()),
         }
     });

@@ -1,11 +1,9 @@
-use std::process::ExitCode;
-
 use forkbox_core::isolation::IsolationTier;
 use forkbox_harness::Config;
 use forkbox_sandbox::IsolationDriver;
 
 use crate::local_drivers;
-use crate::options::TierOptions;
+use crate::options::PolicyOptions;
 
 struct Profile {
     name: &'static str,
@@ -42,22 +40,15 @@ fn profile(tier: IsolationTier) -> Profile {
             name: "MicroVM",
             boundary: "its own kernel behind KVM",
             exposed: "the VM engine, its virtual devices and the command channel",
-            cost: "boots a kernel, reserves memory",
+            cost: "restores a saved kernel, reserves memory",
             fits: "hostile code",
         },
     }
 }
 
-pub async fn show(options: &TierOptions) -> ExitCode {
+pub async fn show(options: &PolicyOptions) -> anyhow::Result<()> {
     let path = options.harness.join("policies").join("default.toml");
-    let config = match Config::load(&path) {
-        Ok(config) => config,
-        Err(error) => {
-            eprintln!("forkbox: {error}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let drivers = local_drivers(&config.isolation);
+    let drivers = local_drivers(&Config::load(&path)?.isolation);
     for tier in IsolationTier::ALL {
         let here = match drivers.iter().find(|driver| driver.tier() == tier) {
             Some(driver) => match driver.probe().await {
@@ -80,5 +71,16 @@ pub async fn show(options: &TierOptions) -> ExitCode {
         println!("  fits             {fits}");
         println!("  here             {here}\n");
     }
-    ExitCode::SUCCESS
+    Ok(())
+}
+
+pub async fn sweep(options: &PolicyOptions) -> anyhow::Result<()> {
+    let path = options.harness.join("policies").join("default.toml");
+    let [driver, ..] = local_drivers(&Config::load(&path)?.isolation);
+    let swept = driver.sweep().await?;
+    for sandbox in &swept {
+        println!("removed {sandbox}");
+    }
+    println!("{} abandoned sandboxes removed", swept.len());
+    Ok(())
 }

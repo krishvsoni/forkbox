@@ -137,8 +137,10 @@ async fn delivers_an_untrusted_patch_through_every_stage() {
             "stop",
             "revoke",
             "export",
-            "destroy",
-            "confirmed"
+            "terminate",
+            "wipe",
+            "confirm",
+            "release"
         ]
     );
     assert_eq!(
@@ -187,7 +189,7 @@ async fn protected_files_are_rejected_after_a_clean_teardown() {
     let report = lab.run("[]").await.unwrap();
     assert!(matches!(report.verdict, Verdict::Rejected { .. }));
     assert!(!report.directory.join("patch.untrusted.diff").exists());
-    assert_eq!(lab.stages().last().unwrap(), "confirmed");
+    assert_eq!(lab.stages().last().unwrap(), "release");
 }
 
 fn container() -> FakeDriver {
@@ -271,7 +273,8 @@ async fn unconfirmed_cleanup_is_an_error() {
         Err(RunError::Teardown { .. })
     ));
     assert!(lab.record("host.jsonl").contains("teardown_failed"));
-    assert!(!lab.stages().contains(&"confirmed".to_owned()));
+    assert_eq!(lab.stages().last().unwrap(), "wipe");
+    assert!(!lab.record("host.jsonl").contains("sandbox_destroyed"));
 }
 
 #[tokio::test]

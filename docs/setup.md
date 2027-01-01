@@ -12,7 +12,9 @@ sudo ./forkbox/install.sh
 forkbox tiers
 ```
 
-It installs to `/opt/forkbox`, under 200 MB, and survives a reboot. It lets your user start the sandbox helper without a password, and only that helper with that folder. `sudo ./forkbox/install.sh --remove` undoes everything.
+It installs to `/opt/forkbox`, under 200 MB, and survives a reboot. Saved bases for fast starts add about 160 MB each, three at most. It lets your user start the sandbox helper without a password, and only that helper with that folder. `sudo ./forkbox/install.sh --remove` undoes everything.
+
+If forkbox or the machine crashes, leftovers are removed by the guard process or by the next run. To do it right away, run `forkbox sweep`. It never touches a sandbox that is still in use.
 
 A sandbox gets 2 processors and 2 GB of memory, but never more than half the memory of the machine. Memory is only taken when used. Change the limits under `[resources]` in `/opt/forkbox/harness/policies/default.toml`.
 

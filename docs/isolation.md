@@ -24,7 +24,7 @@ If a tier does not work on your machine, you get the next stronger one that does
 | --- | --- | --- | --- | --- |
 | **Kernel boundary** | None, the host kernel and programs are shared | None, the host kernel is shared with a limited view | A user-space kernel in between | Its own kernel behind KVM |
 | **Can be attacked** | The system calls the filter allows, and any installed file users can read | The system calls the filter allows | That kernel and its few host calls | The VM engine, its virtual devices and the command channel |
-| **Cost** | Lightest | Light | Light start, slower system calls | Boots a kernel, reserves memory |
+| **Cost** | Lightest | Light | Light start, slower system calls | Restores a saved kernel, reserves memory |
 | **Fits** | Your own code | Code you trust | Untrusted code | Hostile code |
 | **Needs** | node, git and other tools installed on the machine | Loop devices | Nothing special, no KVM | KVM |
 

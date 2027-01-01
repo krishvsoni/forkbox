@@ -79,7 +79,7 @@ pub(crate) fn become_kernel(layout: &Layout, role: Role, shape: &Shape) -> anyho
 
 fn arguments(role: Role, shape: &Shape, console: bool) -> Vec<String> {
     let access = match role {
-        Role::Sandbox => "",
+        Role::Sandbox | Role::Template => "",
         Role::Export => "r",
     };
     let mut arguments = vec![

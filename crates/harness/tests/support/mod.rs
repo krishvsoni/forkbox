@@ -14,6 +14,7 @@ use forkbox_protocol::egress::{Downbound, Grant, Upbound};
 use forkbox_protocol::frame::{CONTROL_FRAME_LIMIT, EGRESS_FRAME_LIMIT, read_frame, write_frame};
 use forkbox_sandbox::{
     Channel, ChannelKind, Exported, IsolationDriver, ResourceLimits, Sandbox, SandboxError,
+    TeardownStep,
 };
 use tokio::io::{DuplexStream, duplex, split};
 
@@ -83,10 +84,18 @@ impl IsolationDriver for FakeDriver {
             driver: self.clone(),
         }))
     }
+
+    async fn sweep(&self) -> Result<Vec<String>, SandboxError> {
+        Ok(Vec::new())
+    }
 }
 
 #[async_trait]
 impl Sandbox for FakeSandbox {
+    fn origin(&self) -> &str {
+        "restored"
+    }
+
     async fn import(&self, _: Vec<u8>) -> Result<(), SandboxError> {
         self.driver.note("import");
         Ok(())
@@ -116,11 +125,16 @@ impl Sandbox for FakeSandbox {
         Ok(Exported::File(Untrusted::new(self.driver.artifact.clone())))
     }
 
-    async fn destroy(&mut self) -> Result<(), SandboxError> {
+    async fn destroy(
+        &mut self,
+        report: &(dyn Fn(TeardownStep) + Send + Sync),
+    ) -> Result<(), SandboxError> {
         self.driver.note("destroy");
         if self.driver.leaks {
+            report(TeardownStep::Terminated);
             return Err(SandboxError::Timeout("cleanup"));
         }
+        TeardownStep::ALL.into_iter().for_each(report);
         Ok(())
     }
 }

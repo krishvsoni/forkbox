@@ -74,6 +74,6 @@ pub fn attack(trust: &str, tier: &str, deadline_secs: u32) -> String {
     assert!(guest.contains("hang survivor: stopped"), "{guest}");
     assert!(host.contains("\"timed_out\":true"), "{host}");
     assert!(host.contains(&format!("\"tier\":\"{tier}\"")), "{host}");
-    assert!(host.contains("\"stage\":\"confirmed\""), "{host}");
+    assert!(host.contains("\"event\":\"sandbox_destroyed\""), "{host}");
     guest
 }

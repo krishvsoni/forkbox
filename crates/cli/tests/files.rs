@@ -77,7 +77,7 @@ fn assert_closed(trust: &str) {
             finished.stdout
         );
         assert!(finished.report.is_none() && finished.host.contains("artifact_rejected"));
-        assert!(finished.host.contains("\"stage\":\"confirmed\""));
+        assert!(finished.host.contains("\"event\":\"sandbox_destroyed\""));
     }
     let private = run(trust, "private");
     let report = private.report.unwrap_or(private.stdout);

@@ -14,6 +14,8 @@ pub enum Error {
     OutOfRange,
     #[error("guest broke the virtio protocol: {0}")]
     Protocol(&'static str),
+    #[error("snapshot failed: {0}")]
+    Snapshot(&'static str),
     #[error("virtual CPU stopped: {0}")]
     Cpu(String),
 }
