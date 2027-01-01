@@ -1,5 +1,4 @@
 mod filesystem;
-mod filter;
 
 use std::fs::OpenOptions;
 use std::os::fd::OwnedFd;
@@ -8,6 +7,7 @@ use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, bail};
+use forkbox_confine::workload;
 use forkbox_hypervisor::close_inherited;
 use forkbox_protocol::sandbox::{
     CONTAINER_WALL, EXPORT_MODE, MODE_VARIABLE, SANDBOX_MODE, WALL_VARIABLE,
@@ -91,6 +91,6 @@ pub(crate) fn become_contained(
             Stdio::null()
         });
     privileges::drop_all(layout.jail_user(), shape.open_files)?;
-    filter::install()?;
+    workload::install()?;
     Err(agent.exec()).context("cannot start the guest agent")
 }

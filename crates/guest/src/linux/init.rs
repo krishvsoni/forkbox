@@ -2,10 +2,12 @@ use std::fs;
 use std::net::Shutdown;
 use std::os::fd::AsFd;
 use std::os::unix::process::CommandExt;
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Duration;
 
+use forkbox_confine::capabilities::clear_bounding_set;
 use forkbox_protocol::sandbox::{
     CONTAINER_WALL, CONTROL_PORT, DISK_VARIABLE, EGRESS_PORT, EXPORT_MODE, EXPORT_PORT,
     IMPORT_PORT, MEMORY_VARIABLE, MODE_VARIABLE, OPEN_FILES_VARIABLE, PIDS_VARIABLE, SANDBOX_MODE,
@@ -14,6 +16,7 @@ use forkbox_protocol::sandbox::{
 use rustix::io::Errno;
 use rustix::mount::{MountFlags, mount};
 use rustix::process::{Resource, Rlimit, WaitOptions, setrlimit, wait};
+use rustix::thread::set_no_new_privs;
 use vsock::{VMADDR_CID_ANY, VMADDR_CID_HOST, VsockListener, VsockStream};
 
 use super::{GuestError, WORKSPACE, agent, container};
@@ -85,6 +88,8 @@ fn prepare_machine(mode: &str) -> Result<(), GuestError> {
 
 pub(super) fn enter(role: &str) -> Result<(), GuestError> {
     fs::write(format!("{AGENT_CGROUP}/cgroup.procs"), "0")?;
+    clear_bounding_set()?;
+    set_no_new_privs(true)?;
     let error = agent()?
         .arg(role)
         .env_clear()
@@ -125,6 +130,10 @@ fn limit_resources() -> Result<(), GuestError> {
     fs::create_dir(AGENT_CGROUP)?;
     let memory = number(MEMORY_VARIABLE)?.saturating_sub(KERNEL_RESERVE_MIB) << 20;
     fs::write(format!("{AGENT_CGROUP}/memory.max"), memory.to_string())?;
+    let swap = Path::new(AGENT_CGROUP).join("memory.swap.max");
+    if swap.exists() {
+        fs::write(swap, "0")?;
+    }
     let pids = number(PIDS_VARIABLE)?;
     fs::write(format!("{AGENT_CGROUP}/pids.max"), pids.to_string())?;
     let cap = |resource, value| {

@@ -10,6 +10,7 @@ publish = false
 
 [workspace.dependencies]
 forkbox-protocol = { path = "crates/protocol" }
+forkbox-confine = { path = "crates/confine" }
 forkbox-core = { path = "crates/core" }
 forkbox-policy = { path = "crates/policy" }
 forkbox-control = { path = "crates/control" }

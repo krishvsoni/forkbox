@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use anyhow::{Context, bail};
+use forkbox_confine::filter::{self, always, argument_is};
 use rustix::process::{
     DumpableBehavior, Gid, Resource, Rlimit, Signal, Uid, chdir, chroot, getppid,
     set_dumpable_behavior, set_parent_process_death_signal, setrlimit,
@@ -11,7 +12,6 @@ use rustix::thread::{
 use seccompiler::SeccompAction;
 
 use super::privileges::NEVER_DUMP;
-use super::syscalls::{self, always, argument_is};
 
 const MAX_OPEN_FILES: u64 = 128;
 const RUN_VIRTUAL_CPU: i32 = 0xae80;
@@ -85,7 +85,7 @@ pub(crate) fn seal() -> anyhow::Result<()> {
     let mut rules = always(ALLOWED);
     rules.insert(libc::SYS_ioctl, argument_is(1, [RUN_VIRTUAL_CPU])?);
     rules.insert(libc::SYS_fcntl, argument_is(1, [libc::F_GETFL])?);
-    syscalls::install(rules, SeccompAction::KillProcess)
+    Ok(filter::install(rules, SeccompAction::KillProcess)?)
 }
 
 fn limit(resource: Resource, value: u64) -> anyhow::Result<()> {

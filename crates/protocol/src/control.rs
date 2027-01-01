@@ -15,7 +15,12 @@ pub struct Request {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "method", content = "params", rename_all = "snake_case")]
+#[serde(
+    tag = "method",
+    content = "params",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
 pub enum Call {
     RunCmd(RunCmd),
     Status,
@@ -42,7 +47,12 @@ pub struct Response {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "data", rename_all = "snake_case")]
+#[serde(
+    tag = "kind",
+    content = "data",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
 pub enum Outcome {
     Completed(CommandOutput),
     Failed { reason: String },
@@ -63,5 +73,36 @@ pub struct CommandOutput {
 impl CommandOutput {
     pub fn succeeded(&self) -> bool {
         self.exit_code == Some(0) && !self.timed_out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn accepts(call: &str) -> bool {
+        let request = format!(r#"{{"session":"ses_1","id":1,"call":{call}}}"#);
+        serde_json::from_str::<Request>(&request).is_ok()
+    }
+
+    #[test]
+    fn only_three_methods_exist() {
+        let run = r#"{"method":"run_cmd","params":{"program":"node","args":[],"cwd":"","stdin":null,"timeout_ms":1,"output_limit":1}}"#;
+        assert!(accepts(run));
+        assert!(accepts(r#"{"method":"status"}"#));
+        assert!(accepts(r#"{"method":"stop"}"#));
+        for method in ["read_file", "shell", "RunCmd", ""] {
+            assert!(!accepts(&format!(r#"{{"method":"{method}"}}"#)), "{method}");
+        }
+    }
+
+    #[test]
+    fn unknown_fields_are_refused_at_every_level() {
+        assert!(!accepts(r#"{"method":"status","root":true}"#));
+        assert!(!accepts(
+            r#"{"method":"run_cmd","params":{"program":"node","args":[],"cwd":"","stdin":null,"timeout_ms":1,"output_limit":1,"user":"root"}}"#
+        ));
+        let outcome = r#"{"kind":"ready","granted":["host"]}"#;
+        assert!(serde_json::from_str::<Outcome>(outcome).is_err());
     }
 }

@@ -1,6 +1,7 @@
 use seccompiler::SeccompAction;
 
-use super::super::syscalls::{self, always, argument_is, pretend_missing, without_namespaces};
+use crate::ConfineError;
+use crate::filter::{self, always, argument_is, pretend_missing, without_namespaces};
 
 const FAMILIES: [i32; 3] = [libc::AF_UNIX, libc::AF_INET, libc::AF_INET6];
 const TERMINAL_AND_FILE_REQUESTS: [i32; 7] = [
@@ -59,7 +60,7 @@ const CHANNELS: &[i64] = &syscalls![
     SYS_timerfd_settime
 ];
 
-pub(super) fn install() -> anyhow::Result<()> {
+pub fn install() -> Result<(), ConfineError> {
     pretend_missing(libc::SYS_clone3)?;
     let mut rules = always([FILES, PROCESSES, CHANNELS, &[libc::SYS_clone3]].concat());
     rules.insert(libc::SYS_clone, without_namespaces()?);
@@ -68,24 +69,24 @@ pub(super) fn install() -> anyhow::Result<()> {
     }
     rules.insert(libc::SYS_ioctl, argument_is(1, TERMINAL_AND_FILE_REQUESTS)?);
     let refused = SeccompAction::Errno(libc::EPERM.unsigned_abs());
-    syscalls::install(rules, refused)
+    filter::install(rules, refused)
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
+#[allow(clippy::unwrap_used, deprecated)]
 mod tests {
     use std::process::Command;
 
     use rustix::io::Errno;
     use rustix::net::{AddressFamily, SocketType, socket};
-    use rustix::thread::set_no_new_privs;
+    use rustix::thread::{UnshareFlags, set_no_new_privs, unshare};
 
     use super::*;
 
     const PROBE: &str = "FORKBOX_FILTER_PROBE";
 
     #[test]
-    fn container_reaches_only_ordinary_sockets() {
+    fn workload_reaches_only_listed_calls() {
         if std::env::var_os(PROBE).is_some() {
             set_no_new_privs(true).unwrap();
             install().unwrap();
@@ -98,12 +99,14 @@ mod tests {
                 let refused = socket(family, SocketType::RAW, None).unwrap_err();
                 assert_eq!(refused, Errno::PERM);
             }
+            let unlisted = unshare(UnshareFlags::FILES).unwrap_err();
+            assert_eq!(unlisted, Errno::PERM);
             return;
         }
         let status = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "linux::container::filter::tests::container_reaches_only_ordinary_sockets",
+                "workload::tests::workload_reaches_only_listed_calls",
             ])
             .env(PROBE, "1")
             .status()
