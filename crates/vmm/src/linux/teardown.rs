@@ -11,7 +11,7 @@ use tokio::time::{Instant, sleep};
 
 use super::layout::{Layout, parse_id};
 use super::ledger::{Ledger, Turn};
-use super::{MACHINE, RUN, Role};
+use super::{MACHINE, RUN, Role, reaper_log};
 
 const EXIT_DEADLINE: Duration = Duration::from_secs(10);
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
@@ -48,14 +48,20 @@ pub(crate) async fn sweep(
         }
         let orphan = layout.of(&id);
         match destroy(&orphan, |_| ()).await {
-            Ok(()) => swept.push(id),
-            Err(error) => eprintln!("cannot sweep {id}: {error:#}"),
+            Ok(()) => {
+                reaper_log::note(&orphan, true);
+                swept.push(id);
+            }
+            Err(error) => {
+                reaper_log::note(&orphan, false);
+                eprintln!("cannot sweep {id}: {error:#}");
+            }
         }
     }
     Ok(swept)
 }
 
-fn known(layout: &Layout, ledger: &Ledger) -> anyhow::Result<BTreeSet<String>> {
+pub(crate) fn known(layout: &Layout, ledger: &Ledger) -> anyhow::Result<BTreeSet<String>> {
     let mut known: BTreeSet<String> = ledger.entries()?.into_keys().collect();
     for directory in [layout.root_of_sandboxes(), layout.jail_base()] {
         for entry in fs::read_dir(directory).into_iter().flatten().flatten() {

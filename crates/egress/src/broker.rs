@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use forkbox_core::denial::EgressDenial;
 use forkbox_core::event::HostEvent;
 use forkbox_core::telemetry::Telemetry;
 use forkbox_protocol::egress::{RESPONSE_BODY_LIMIT, Reply, Request};
@@ -8,7 +9,7 @@ use url::Url;
 
 use crate::leases::Leases;
 use crate::route::{EgressPolicy, Refusal, Route};
-use crate::upstream::{Upstream, UpstreamRequest, UpstreamResponse};
+use crate::upstream::{Upstream, UpstreamError, UpstreamRequest, UpstreamResponse};
 
 const MAX_REDIRECTS: usize = 5;
 const ENCODING: &str = "accept-encoding";
@@ -37,6 +38,7 @@ pub struct Broker {
 }
 
 struct Denied {
+    kind: EgressDenial,
     target: String,
     reason: String,
     status: u16,
@@ -78,6 +80,7 @@ impl Broker {
             },
             Err(denied) => {
                 self.telemetry.record(HostEvent::EgressDenied {
+                    kind: denied.kind,
                     method,
                     target: denied.target,
                     reason: denied.reason,
@@ -102,18 +105,29 @@ impl Broker {
                 return Ok(response);
             };
             if !matches!(method.as_str(), "GET" | "HEAD") {
-                return Err(Denied::new(&url, "redirect of a request with side effects"));
+                return Err(Denied::new(
+                    &url,
+                    EgressDenial::Redirect,
+                    "redirect of a request with side effects",
+                ));
             }
             let next = url
                 .join(location)
-                .map_err(|_| Denied::new(&url, "malformed redirect"))?;
+                .map_err(|_| Denied::new(&url, EgressDenial::Redirect, "malformed redirect"))?;
             let target = next.to_string();
             (url, route) = self
                 .policy
                 .decide_url(&method, next)
-                .map_err(|refusal| Denied::by_policy(&target, &refusal))?;
+                .map_err(|refusal| Denied {
+                    kind: EgressDenial::Redirect,
+                    ..Denied::by_policy(&target, &refusal)
+                })?;
         }
-        Err(Denied::new(&url, "too many redirects"))
+        Err(Denied::new(
+            &url,
+            EgressDenial::Redirect,
+            "too many redirects",
+        ))
     }
 
     async fn send(
@@ -131,7 +145,9 @@ impl Broker {
             Some(name) => {
                 headers.retain(|(header, _)| !header.eq_ignore_ascii_case(ENCODING));
                 let leased = self.leases.obtain(name, route.repository()).await;
-                Some(leased.map_err(|error| Denied::new(url, &error.to_string()))?)
+                Some(leased.map_err(|error| {
+                    Denied::new(url, EgressDenial::KeyUnavailable, &error.to_string())
+                })?)
             }
             None => None,
         };
@@ -148,7 +164,7 @@ impl Broker {
             .await
             .map_err(|error| Denied {
                 status: 502,
-                ..Denied::new(url, &error.to_string())
+                ..Denied::new(url, failure(&error), &error.to_string())
             })?;
         self.telemetry.record(HostEvent::EgressForwarded {
             method: method.to_owned(),
@@ -161,15 +177,20 @@ impl Broker {
         if self.leases.leaks_into(&response.body)
             || values.any(|value| self.leases.leaks_into(value))
         {
-            return Err(Denied::new(url, "the answer repeats a credential"));
+            return Err(Denied::new(
+                url,
+                EgressDenial::RepeatedKey,
+                "the answer repeats a credential",
+            ));
         }
         Ok(response)
     }
 }
 
 impl Denied {
-    fn new(url: &Url, reason: &str) -> Self {
+    fn new(url: &Url, kind: EgressDenial, reason: &str) -> Self {
         Self {
+            kind,
             target: without_query(url.as_str()),
             reason: reason.to_owned(),
             status: 403,
@@ -178,10 +199,18 @@ impl Denied {
 
     fn by_policy(target: &str, refusal: &Refusal) -> Self {
         Self {
+            kind: refusal.kind(),
             target: without_query(target),
             reason: refusal.to_string(),
             status: 403,
         }
+    }
+}
+
+fn failure(error: &UpstreamError) -> EgressDenial {
+    match error {
+        UpstreamError::NonPublicAddress => EgressDenial::PrivateAddress,
+        _ => EgressDenial::UpstreamFailed,
     }
 }
 

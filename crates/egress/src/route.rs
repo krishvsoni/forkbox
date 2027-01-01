@@ -1,3 +1,4 @@
+use forkbox_core::denial::EgressDenial;
 use percent_encoding::percent_decode_str;
 use serde::Deserialize;
 use thiserror::Error;
@@ -19,6 +20,19 @@ pub enum Refusal {
     NotAllowlisted,
     #[error("{0}")]
     Git(#[from] GitRefusal),
+}
+
+impl Refusal {
+    pub(crate) fn kind(&self) -> EgressDenial {
+        match self {
+            Self::Tunnel => EgressDenial::Tunnel,
+            Self::MalformedUrl => EgressDenial::MalformedUrl,
+            Self::LiteralAddress => EgressDenial::LiteralAddress,
+            Self::Traversal => EgressDenial::Traversal,
+            Self::NotAllowlisted => EgressDenial::Destination,
+            Self::Git(_) => EgressDenial::GitScope,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]

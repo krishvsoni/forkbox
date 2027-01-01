@@ -47,6 +47,12 @@ fn assert_one_way_out(trust: &str) {
     ] {
         assert!(host.contains(reason), "{reason}\n{host}");
     }
+    for kind in ["destination", "tunnel", "literal_address", "uninspectable"] {
+        assert!(
+            host.contains(&format!("\"kind\":\"{kind}\"")),
+            "{kind}\n{host}"
+        );
+    }
     let sealed = host.find("\"stage\":\"verify\"").unwrap();
     assert!(!host[sealed..].contains("egress_forwarded"));
 }

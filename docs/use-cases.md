@@ -17,7 +17,7 @@ forkbox run --workflow message-triage --source examples/message --task demo --sc
 forkbox run --workflow private-data --source examples/patients --task demo --script examples/plans/private-data.json --output ~/runs
 ```
 
-Leave out `--script` and say what you want in `--task` to let Claude do the work on your own folder.
+Leave out `--script` and say what you want in `--task` to let a model do the work on your own folder. Claude is the default, and [you can choose another](setup.md#choose-a-model).
 
 ## What the gate accepts
 
@@ -27,7 +27,7 @@ Leave out `--script` and say what you want in `--task` to let Claude do the work
 
 ## Limits to know
 
-- **The model sees what the agent prints.** With Claude, command output goes to the Claude API. The `private-data` brief tells the agent not to print records, but nothing enforces that yet. Do not use it on real patient or customer records unless your agreement with the model provider covers them.
+- **The model sees what the agent prints.** Command output goes to the model provider you chose. The `private-data` brief tells the agent not to print records, but nothing enforces that yet. Do not use it on real patient or customer records unless your agreement with the model provider covers them.
 - The gate checks the shape of a table, not its truth. An agent that was misled could still write wrong totals.
 - `message-triage` only looks. It never opens a file the way a victim would. It always demands the microVM, whatever `--trust` says.
 - Scanned pages have no text, and there is no text recognition yet.

@@ -8,8 +8,9 @@ use tokio::time::sleep;
 
 use super::layout::Layout;
 use super::ledger::{Ledger, Share};
+use super::reaper_log;
 use super::shape::Shape;
-use super::teardown::{announce, destroy, sweep};
+use super::teardown::{announce, destroy, known, sweep};
 
 const TEARDOWN_GRACE: Duration = Duration::from_secs(300);
 const ATTEMPTS: u32 = 5;
@@ -25,12 +26,13 @@ pub(crate) async fn hold(layout: &Layout, shape: &Shape) -> anyhow::Result<()> {
     let mut terminate = signal(SignalKind::terminate())?;
     let _ignored = signal(SignalKind::interrupt())?;
     let ledger = Ledger::open(layout)?;
-    let reservation = {
+    let (reservation, orphans) = {
         let turn = ledger.take_turn()?;
-        sweep(layout, &ledger, &turn).await?;
-        ledger.reserve(&turn, layout.id(), Share::of(shape))?
+        let orphans = sweep(layout, &ledger, &turn).await?.len();
+        let reservation = ledger.reserve(&turn, layout.id(), Share::of(shape))?;
+        (reservation, orphans)
     };
-    println!("{QUOTA_HELD}");
+    println!("{QUOTA_HELD} {orphans}");
     let lifetime = Duration::from_secs(shape.lifetime_secs) + TEARDOWN_GRACE;
     let ending = tokio::select! {
         ending = owner_decides() => ending,
@@ -55,6 +57,22 @@ pub(crate) async fn sweep_all(layout: &Layout) -> anyhow::Result<()> {
     Ok(())
 }
 
+pub(crate) fn health(layout: &Layout) -> anyhow::Result<()> {
+    let ledger = Ledger::open(layout)?;
+    let _turn = ledger.take_turn()?;
+    let (mut running, mut abandoned) = (0, 0);
+    for id in known(layout, &ledger)? {
+        if ledger.is_owned(&id)? {
+            running += 1;
+        } else {
+            abandoned += 1;
+        }
+    }
+    let past = reaper_log::tally(layout)?;
+    println!("{running} {abandoned} {} {}", past.removed, past.stuck);
+    Ok(())
+}
+
 async fn owner_decides() -> Ending {
     let mut line = String::new();
     let mut input = BufReader::new(tokio::io::stdin());
@@ -67,10 +85,12 @@ async fn owner_decides() -> Ending {
 async fn reap(layout: &Layout) -> anyhow::Result<()> {
     for _ in 0..ATTEMPTS {
         if destroy(layout, |_| ()).await.is_ok() {
+            reaper_log::note(layout, true);
             return Ok(());
         }
         sleep(RETRY_INTERVAL).await;
     }
+    reaper_log::note(layout, false);
     bail!("the sandbox could not be removed, so its share stays reserved");
 }
 

@@ -39,7 +39,7 @@ pub(crate) fn become_host(layout: &Layout, role: Role) -> anyhow::Result<()> {
     let user = Some(layout.jail_user());
     chown(layout.device(role), user, user)?;
     layout.cgroup(role).join()?;
-    leave_host(Stdio::null())?;
+    leave_host(Stdio::null(), Stdio::null())?;
     jail::enter(&layout.empty_root(role), layout.jail_user(), 0)?;
     serve_channel(device, channel, jail::seal)
 }

@@ -149,6 +149,8 @@ fn admit(held: &[Share], asked: Share, capacity: Share) -> anyhow::Result<()> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use super::*;
 
     const HOST: Share = Share {
@@ -190,6 +192,10 @@ mod tests {
         assert!(ledger.is_owned(layout.id()).unwrap());
         assert!(ledger.reserve(&turn, layout.id(), share(1, 64)).is_err());
         drop(held);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while ledger.is_owned(layout.id()).unwrap() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert!(!ledger.is_owned(layout.id()).unwrap());
         assert_eq!(ledger.entries().unwrap()[layout.id()], share(1, 64));
         ledger.release(layout.id()).unwrap();

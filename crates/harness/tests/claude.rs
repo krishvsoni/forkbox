@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 use anthropic::transport::mock::MockHttpClient;
-use forkbox_harness::{Briefing, ClaudePlanner, Observation, Planner, PlannerError};
+use forkbox_harness::{Briefing, ClaudePlanner, Effort, Observation, Planner, PlannerError};
 use forkbox_policy::Proposal;
 use serde_json::{Value, json};
 
@@ -40,11 +40,15 @@ fn stream(content: &[Value], stop_reason: &str) -> Vec<(String, Value)> {
 }
 
 fn planner(api: &MockHttpClient) -> ClaudePlanner {
+    planner_for(api, "claude-opus-5-6")
+}
+
+fn planner_for(api: &MockHttpClient, model: &str) -> ClaudePlanner {
     let briefing = Briefing {
         system: "brief".into(),
         task: "fix it".into(),
     };
-    ClaudePlanner::new(api.client(), briefing)
+    ClaudePlanner::new(api.client(), model, Some(Effort::High), briefing)
 }
 
 #[tokio::test]
@@ -101,5 +105,24 @@ async fn never_acts_on_a_refused_or_truncated_turn() {
         api.push_events(stream(&calls, reason));
         let result = planner(&api).next(vec![]).await;
         assert!(matches!(result, Err(PlannerError::Stopped(_))), "{reason}");
+    }
+}
+
+#[tokio::test]
+async fn sends_each_model_only_what_it_accepts() {
+    for (model, thinks, falls_back) in [
+        ("claude-sonnet-5-6", true, true),
+        ("claude-opus-4-8", true, false),
+        ("claude-haiku-5-5", true, false),
+        ("claude-haiku-4-5", false, false),
+    ] {
+        let api = MockHttpClient::new();
+        api.push_events(stream(&[], "end_turn"));
+        planner_for(&api, model).next(vec![]).await.unwrap();
+        let body = api.last_request().json();
+        assert_eq!(body["model"], model);
+        assert_eq!(body.get("thinking").is_some(), thinks, "{model}");
+        assert_eq!(body.get("output_config").is_some(), thinks, "{model}");
+        assert_eq!(body.get("fallbacks").is_some(), falls_back, "{model}");
     }
 }

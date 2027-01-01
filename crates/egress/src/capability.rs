@@ -1,6 +1,7 @@
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use forkbox_core::denial::CapabilityDenial;
 use forkbox_core::identity::random_hex;
 use subtle::ConstantTimeEq;
 use thiserror::Error;
@@ -15,6 +16,17 @@ pub enum CapabilityError {
     Expired,
     #[error("sequence was already used")]
     Replayed,
+}
+
+impl CapabilityError {
+    pub(crate) fn kind(self) -> CapabilityDenial {
+        match self {
+            Self::WrongToken => CapabilityDenial::WrongToken,
+            Self::Revoked => CapabilityDenial::Revoked,
+            Self::Expired => CapabilityDenial::Expired,
+            Self::Replayed => CapabilityDenial::Replayed,
+        }
+    }
 }
 
 pub struct Capability {

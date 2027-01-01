@@ -4,7 +4,10 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
-use forkbox_protocol::sandbox::{CONTROL_PORT, EXPORT_PORT, HELPER_READY, RENEW_PORT};
+use forkbox_protocol::control::LimitSignals;
+use forkbox_protocol::sandbox::{
+    CONTROL_PORT, EXPORT_PORT, HELPER_READY, HOST_SIGNALS, RENEW_PORT, UNCOUNTED,
+};
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, Command};
 use tokio::time::{sleep, timeout};
@@ -13,6 +16,7 @@ use super::bridge::connect;
 use super::layout::Layout;
 use super::shape::{Shape, prepare};
 use super::teardown::wait_until_detached;
+use super::witness::host_signals;
 use super::{CONSOLE_VARIABLE, MACHINE, Role, Wall, snapshots};
 
 const BOOT_DEADLINE: Duration = Duration::from_secs(20);
@@ -60,6 +64,8 @@ pub(crate) async fn run(
     }
     .await;
     machine.kill().await.ok();
+    let signals = host_signals(layout, wall, role);
+    snapshots::say(&signals_line(&signals));
     layout.cgroup(role).remove().await?;
     wait_until_detached(&layout.workspace()).await?;
     let jail = layout.jail(role);
@@ -119,6 +125,18 @@ pub(crate) async fn wait_until_open(
         result = timeout(BOOT_DEADLINE, answered) => result.context("guest did not boot in time"),
         status = machine.wait() => bail!("machine exited during boot: {}", status?),
     }
+}
+
+fn signals_line(signals: &LimitSignals) -> String {
+    let blocked_calls = if signals.calls_uncounted {
+        UNCOUNTED.to_owned()
+    } else {
+        signals.blocked_calls.to_string()
+    };
+    format!(
+        "{HOST_SIGNALS} {blocked_calls} {} {}",
+        signals.process_limit, signals.memory_kills
+    )
 }
 
 async fn owner_is_gone() {

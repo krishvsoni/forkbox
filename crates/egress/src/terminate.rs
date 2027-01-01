@@ -1,9 +1,10 @@
 use std::convert::Infallible;
 use std::time::Duration;
 
+use forkbox_core::denial::EgressDenial;
 use forkbox_core::event::HostEvent;
 use forkbox_protocol::egress::{REQUEST_BODY_LIMIT, Reply, Request};
-use http_body_util::{BodyExt, Full, Limited};
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::{Bytes, Incoming};
 use hyper::header::HOST;
 use hyper::server::conn::http1;
@@ -25,6 +26,7 @@ pub(crate) async fn serve(stream: DuplexStream, gateway: &Gateway) {
     );
     let Ok(Ok(stream)) = handshake.await else {
         gateway.telemetry.record(HostEvent::EgressDenied {
+            kind: EgressDenial::Uninspectable,
             method: "TLS".into(),
             target: "unknown".into(),
             reason: "the proxy could not open this connection to inspect it".into(),
@@ -41,20 +43,33 @@ pub(crate) async fn serve(stream: DuplexStream, gateway: &Gateway) {
 async fn answer(request: hyper::Request<Incoming>, gateway: &Gateway) -> Reply {
     if let Err(error) = gateway.capability.check() {
         gateway.telemetry.record(HostEvent::CapabilityDenied {
+            kind: error.kind(),
             reason: error.to_string(),
         });
         return refuse(0, 403);
     }
     let (parts, body) = request.into_parts();
-    let Ok(body) = Limited::new(body, REQUEST_BODY_LIMIT).collect().await else {
-        return refuse(0, 413);
-    };
     let text = |value: &hyper::header::HeaderValue| value.to_str().ok().map(str::to_owned);
     let url = if parts.uri.authority().is_some() {
         parts.uri.to_string()
     } else {
         let host = parts.headers.get(HOST).and_then(text).unwrap_or_default();
         format!("https://{host}{}", parts.uri)
+    };
+    let body = match Limited::new(body, REQUEST_BODY_LIMIT).collect().await {
+        Ok(body) => body,
+        Err(error) => {
+            if error.is::<LengthLimitError>() {
+                let host = parts.headers.get(HOST).and_then(text).unwrap_or_default();
+                gateway.telemetry.record(HostEvent::EgressDenied {
+                    kind: EgressDenial::Oversized,
+                    method: parts.method.as_str().chars().take(16).collect(),
+                    target: host.chars().take(256).collect(),
+                    reason: "request body is over the size limit".into(),
+                });
+            }
+            return refuse(0, 413);
+        }
     };
     let headers = parts
         .headers

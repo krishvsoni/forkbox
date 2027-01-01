@@ -14,7 +14,7 @@ const ASSIGNMENT: &str = concat!(
     r#"[\w-]*["']?\s*[:=]\s*["']?)([A-Za-z0-9+/_=-]{20,})"#
 );
 
-const SIGNATURES: [(&str, &str); 7] = [
+const SIGNATURES: [(&str, &str); 9] = [
     ("anthropic_key", r"sk-ant-[A-Za-z0-9_-]{16,}"),
     ("aws_access_key", r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
     (
@@ -24,10 +24,15 @@ const SIGNATURES: [(&str, &str); 7] = [
     ("google_api_key", r"\bAIza[0-9A-Za-z_-]{35}"),
     ("npm_token", r"\bnpm_[A-Za-z0-9]{36}\b"),
     (
+        "openai_key",
+        r"\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}",
+    ),
+    (
         "private_key",
         r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?s:.*?-----END [A-Z ]*PRIVATE KEY-----)?",
     ),
     ("slack_token", r"\bxox[abprs]-[A-Za-z0-9-]{10,}"),
+    ("xai_key", r"\bxai-[A-Za-z0-9]{20,}"),
 ];
 
 #[derive(Clone)]
@@ -84,26 +89,35 @@ impl SecretScanner {
     }
 
     pub fn scrub(&self, text: &str) -> String {
+        self.scrub_counted(text).0
+    }
+
+    pub fn scrub_counted(&self, text: &str) -> (String, usize) {
         let mut scrubbed = text.to_owned();
+        let mut hidden = 0;
         for secret in self
             .known
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
         {
+            hidden += scrubbed.matches(secret.expose_secret()).count();
             scrubbed = scrubbed.replace(secret.expose_secret(), &mark(KNOWN));
         }
         for (name, regex) in &self.signatures {
+            hidden += regex.find_iter(&scrubbed).count();
             scrubbed = regex.replace_all(&scrubbed, mark(name)).into_owned();
         }
         let hide = |found: &Captures<'_>| {
             if looks_random(&found[2]) {
+                hidden += 1;
                 format!("{}{}", &found[1], mark(ASSIGNED))
             } else {
                 found[0].to_owned()
             }
         };
-        self.assignment.replace_all(&scrubbed, hide).into_owned()
+        let scrubbed = self.assignment.replace_all(&scrubbed, hide).into_owned();
+        (scrubbed, hidden)
     }
 }
 
@@ -144,6 +158,12 @@ mod tests {
             "before [redacted:aws_access_key] after"
         );
         assert_eq!(scanner.find("nothing to see"), None);
+        assert_eq!(scanner.scrub_counted(&format!("{text} {text}")).1, 2);
+        assert_eq!(scanner.scrub_counted("nothing to see").1, 0);
+        for (prefix, name) in [("sk-proj-", "openai_key"), ("xai-", "xai_key")] {
+            let key = format!("{prefix}{}", "a1B2".repeat(8));
+            assert_eq!(scanner.find(&key), Some(name));
+        }
     }
 
     #[test]

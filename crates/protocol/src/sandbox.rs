@@ -18,6 +18,8 @@ pub const TEMPLATE_MODE: &str = "template";
 pub const HELPER_READY: &str = "ready";
 pub const RENEWED: &str = "renewed";
 pub const QUOTA_HELD: &str = "held";
+pub const HOST_SIGNALS: &str = "signals";
+pub const UNCOUNTED: &str = "-";
 pub const DESTROY_ORDER: &str = "destroy";
 
 pub const MACHINE_ID_FILE: &str = "/run/machine-id";

@@ -2,7 +2,7 @@ mod filesystem;
 
 use std::fs::OpenOptions;
 use std::os::fd::OwnedFd;
-use std::os::unix::net::UnixListener;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 
@@ -16,7 +16,7 @@ use rustix::process::{Signal, set_parent_process_death_signal};
 use super::cgroup::Cgroup;
 use super::layout::Layout;
 use super::shape::Shape;
-use super::{CONSOLE_VARIABLE, ROOTFS, Role, Wall, leave_host, privileges};
+use super::{CONSOLE_VARIABLE, ROOTFS, Role, Wall, leave_host, privileges, witness};
 
 const HOST_AGENT: &str = "forkbox-guest";
 const PROCESS_AGENT: &str = "/forkbox-guest";
@@ -39,7 +39,13 @@ pub(crate) fn become_container(layout: &Layout, role: Role) -> anyhow::Result<()
     set_parent_process_death_signal(Some(Signal::KILL))?;
     let channel = UnixListener::bind(layout.socket(role)).context("cannot open the channel")?;
     layout.cgroup(role).join()?;
-    let status = leave_host(Stdio::from(OwnedFd::from(channel)))?.wait()?;
+    let (near, far) = UnixStream::pair()?;
+    let input = Stdio::from(OwnedFd::from(channel));
+    let mut container = leave_host(input, Stdio::from(OwnedFd::from(far)))?;
+    if let Some(listener) = witness::receive(&near)? {
+        witness::count_refusals(listener, &layout.refusals(role))?;
+    }
+    let status = container.wait()?;
     if !status.success() {
         bail!("container ended with {status}");
     }
@@ -87,6 +93,8 @@ pub(crate) fn become_contained(
             Stdio::null()
         });
     privileges::drop_all(layout.jail_user(), shape.open_files)?;
-    workload::install()?;
+    if let Some(listener) = workload::install_watched()? {
+        witness::hand_over(std::io::stdout(), &listener)?;
+    }
     Err(agent.exec()).context("cannot start the guest agent")
 }

@@ -4,8 +4,9 @@ use forkbox_protocol::frame::{CONTROL_FRAME_LIMIT, FrameError, read_frame, write
 use super::GuestError;
 use super::exec::run;
 use super::leftovers;
+use super::signals::Signals;
 
-pub(super) async fn serve() -> Result<(), GuestError> {
+pub(super) async fn serve(mut signals: Signals) -> Result<(), GuestError> {
     let mut reader = tokio::io::stdin();
     let mut writer = tokio::io::stdout();
     leftovers::adopt()?;
@@ -24,7 +25,7 @@ pub(super) async fn serve() -> Result<(), GuestError> {
         } else {
             match request.call {
                 Call::RunCmd(command) => {
-                    let finished = run(command).await;
+                    let finished = run(command, &mut signals).await;
                     leftovers::kill_all().await?;
                     match finished {
                         Ok(output) => Outcome::Completed(output),

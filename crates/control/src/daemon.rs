@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+use forkbox_core::denial::{RpcDenial, Witness};
 use forkbox_core::event::HostEvent;
 use forkbox_core::identity::SessionId;
 use forkbox_core::telemetry::Telemetry;
@@ -75,6 +76,7 @@ where
         };
         if let Err(invalid) = validate(&command) {
             self.telemetry.record(HostEvent::RpcRejected {
+                kind: RpcDenial::InvalidCall,
                 reason: invalid.to_string(),
             });
             return Err(invalid.into());
@@ -104,6 +106,17 @@ where
             timed_out: output.timed_out,
             elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         });
+        let signals = output.signals;
+        if !signals.is_quiet() {
+            self.telemetry.record(HostEvent::LimitsHit {
+                witness: Witness::Guest,
+                blocked_calls: signals.blocked_calls,
+                process_limit: signals.process_limit,
+                memory_kills: signals.memory_kills,
+                open_file_limit: signals.open_file_limit,
+                calls_uncounted: signals.calls_uncounted,
+            });
+        }
         Ok(Untrusted::new(output))
     }
 
@@ -146,6 +159,10 @@ where
     fn poison(&mut self, error: RpcError) -> RpcError {
         self.poisoned = true;
         self.telemetry.record(HostEvent::RpcRejected {
+            kind: match error {
+                RpcError::Deadline => RpcDenial::MissedDeadline,
+                _ => RpcDenial::BrokenProtocol,
+            },
             reason: error.to_string(),
         });
         error

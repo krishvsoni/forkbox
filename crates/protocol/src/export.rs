@@ -17,6 +17,16 @@ pub enum Reply {
     },
     Missing,
     Refused {
+        cause: RefusalCause,
         reason: String,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RefusalCause {
+    UnsafePath,
+    NotAFile,
+    TooLarge,
+    Failed,
 }

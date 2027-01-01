@@ -16,6 +16,7 @@ pub(super) struct Guard {
     reader: BufReader<tokio::io::Take<ChannelReader>>,
     writer: ChannelWriter,
     carrier: Option<tokio::process::Child>,
+    orphans: usize,
 }
 
 impl Guard {
@@ -24,16 +25,25 @@ impl Guard {
             reader: BufReader::new(channel.reader.take(MAX_ANSWER)),
             writer: channel.writer,
             carrier: channel.carrier,
+            orphans: 0,
         };
         let mut line = String::new();
-        match timeout(HOLD_DEADLINE, guard.reader.read_line(&mut line)).await {
-            Ok(Ok(_)) if line.trim() == QUOTA_HELD => Ok(guard),
-            Ok(_) => Err(SandboxError::Backend {
+        let answered = timeout(HOLD_DEADLINE, guard.reader.read_line(&mut line)).await;
+        match (answered, held(&line)) {
+            (Ok(Ok(_)), Some(orphans)) => {
+                guard.orphans = orphans;
+                Ok(guard)
+            }
+            (Ok(_), _) => Err(SandboxError::Backend {
                 operation: OPERATION,
                 detail: complaint(guard.carrier).await,
             }),
-            Err(_) => Err(SandboxError::Timeout(OPERATION)),
+            (Err(_), _) => Err(SandboxError::Timeout(OPERATION)),
         }
+    }
+
+    pub(super) fn orphans(&self) -> usize {
+        self.orphans
     }
 
     pub(super) async fn destroy(
@@ -56,6 +66,10 @@ impl Guard {
             detail: complaint(self.carrier).await,
         })
     }
+}
+
+fn held(line: &str) -> Option<usize> {
+    line.strip_prefix(QUOTA_HELD)?.trim().parse().ok()
 }
 
 pub(super) async fn follow(

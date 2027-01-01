@@ -1,7 +1,13 @@
+use std::os::fd::OwnedFd;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::channel;
+use std::thread;
+
 use seccompiler::SeccompAction;
 
-use crate::ConfineError;
-use crate::filter::{self, always, argument_is, pretend_missing, without_namespaces};
+use crate::filter::{self, Rules, always, argument_is, pretend_missing, without_namespaces};
+use crate::{ConfineError, witness};
 
 const FAMILIES: [i32; 3] = [libc::AF_UNIX, libc::AF_INET, libc::AF_INET6];
 const TERMINAL_AND_FILE_REQUESTS: [i32; 7] = [
@@ -60,16 +66,68 @@ const CHANNELS: &[i64] = &syscalls![
     SYS_timerfd_settime
 ];
 
+pub fn install_watched() -> Result<Option<OwnedFd>, ConfineError> {
+    pretend_missing(libc::SYS_clone3)?;
+    match filter::install_watched(rules()?, libc::EPERM) {
+        Ok(listener) => Ok(Some(listener)),
+        Err(error) if error.is_already_watched() => {
+            filter::install(rules()?, refused())?;
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 pub fn install() -> Result<(), ConfineError> {
     pretend_missing(libc::SYS_clone3)?;
+    filter::install(rules()?, refused())
+}
+
+pub fn install_counted() -> Result<Arc<AtomicU64>, ConfineError> {
+    let count = Arc::new(AtomicU64::new(0));
+    let total = Arc::clone(&count);
+    let (handover, listener) = channel::<OwnedFd>();
+    let (report, ready) = channel();
+    thread::spawn(move || {
+        let Ok(listener) = listener.recv() else {
+            return;
+        };
+        let restricted = restrict_witness();
+        let usable = restricted.is_ok();
+        let _ = report.send(restricted);
+        if usable {
+            let _ = witness::refuse_all(&listener, || {
+                total.fetch_add(1, Ordering::Relaxed);
+            });
+        }
+    });
+    let gone = || std::io::Error::from(std::io::ErrorKind::BrokenPipe);
+    pretend_missing(libc::SYS_clone3)?;
+    let listener = filter::install_watched(rules()?, libc::EPERM)?;
+    handover.send(listener).map_err(|_| gone())?;
+    ready.recv().map_err(|_| gone())??;
+    Ok(count)
+}
+
+fn restrict_witness() -> Result<(), ConfineError> {
+    let mut rules = rules()?;
+    let requests = [witness::RECEIVE, witness::ANSWER].map(u32::cast_signed);
+    rules.insert(libc::SYS_ioctl, argument_is(1, requests)?);
+    filter::install_here(rules, refused())
+}
+
+fn refused() -> SeccompAction {
+    SeccompAction::Errno(libc::EPERM.unsigned_abs())
+}
+
+fn rules() -> Result<Rules, ConfineError> {
     let mut rules = always([FILES, PROCESSES, CHANNELS, &[libc::SYS_clone3]].concat());
     rules.insert(libc::SYS_clone, without_namespaces()?);
     for syscall in [libc::SYS_socket, libc::SYS_socketpair] {
         rules.insert(syscall, argument_is(0, FAMILIES)?);
     }
     rules.insert(libc::SYS_ioctl, argument_is(1, TERMINAL_AND_FILE_REQUESTS)?);
-    let refused = SeccompAction::Errno(libc::EPERM.unsigned_abs());
-    filter::install(rules, refused)
+    Ok(rules)
 }
 
 #[cfg(test)]
@@ -107,6 +165,42 @@ mod tests {
             .args([
                 "--exact",
                 "workload::tests::workload_reaches_only_listed_calls",
+            ])
+            .env(PROBE, "1")
+            .status()
+            .unwrap();
+        assert!(status.success(), "{status}");
+    }
+
+    #[test]
+    fn refused_calls_are_counted_and_still_fail() {
+        if std::env::var_os(PROBE).is_some() {
+            let count = match install_counted() {
+                Err(error) if error.is_already_watched() => {
+                    eprintln!("this system already watches its system calls");
+                    assert!(install_watched().unwrap().is_none());
+                    let refused = unshare(UnshareFlags::FILES).unwrap_err();
+                    assert_eq!(refused, Errno::PERM);
+                    return;
+                }
+                count => count.unwrap(),
+            };
+            for expected in 1..=3 {
+                let refused = unshare(UnshareFlags::FILES).unwrap_err();
+                assert_eq!(refused, Errno::PERM);
+                assert_eq!(count.load(Ordering::Relaxed), expected);
+            }
+            let child = std::thread::spawn(|| {
+                socket(AddressFamily::PACKET, SocketType::RAW, None).unwrap_err()
+            });
+            assert_eq!(child.join().unwrap(), Errno::PERM);
+            assert_eq!(count.load(Ordering::Relaxed), 4);
+            return;
+        }
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "workload::tests::refused_calls_are_counted_and_still_fail",
             ])
             .env(PROBE, "1")
             .status()

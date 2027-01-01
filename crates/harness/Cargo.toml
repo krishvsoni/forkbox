@@ -19,7 +19,9 @@ forkbox-sandbox.workspace = true
 anthropic.workspace = true
 async-trait.workspace = true
 globset.workspace = true
+reqwest.workspace = true
 schemars.workspace = true
+secrecy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tar.workspace = true
@@ -32,5 +34,4 @@ walkdir.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 anthropic = { workspace = true, features = ["test-util"] }
-secrecy.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

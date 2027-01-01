@@ -4,7 +4,7 @@ use std::process::{ExitStatus, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use forkbox_protocol::control::{CommandOutput, RunCmd};
+use forkbox_protocol::control::{CommandOutput, LimitSignals, RunCmd};
 use forkbox_protocol::egress::{AUTHORITY_FILE, GUEST_PROXY_PORT};
 use rustix::process::{Pid, Signal, kill_process_group};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
@@ -12,6 +12,7 @@ use tokio::process::{Child, Command};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
+use super::signals::{DescriptorWatch, Signals};
 use super::{HOME, REPOSITORY};
 
 const TRUST_VARIABLES: [&str; 7] = [
@@ -36,7 +37,8 @@ struct Capture {
     task: JoinHandle<()>,
 }
 
-pub(super) async fn run(request: RunCmd) -> io::Result<CommandOutput> {
+pub(super) async fn run(request: RunCmd, signals: &mut Signals) -> io::Result<CommandOutput> {
+    let descriptors = DescriptorWatch::start();
     let mut child = spawn(&request)?;
     let group = child.id().and_then(|id| Pid::from_raw(id.cast_signed()));
     let stdout = child
@@ -77,6 +79,10 @@ pub(super) async fn run(request: RunCmd) -> io::Result<CommandOutput> {
         stderr,
         truncated: stdout_truncated || stderr_truncated,
         timed_out: status.is_none(),
+        signals: LimitSignals {
+            open_file_limit: descriptors.finish(),
+            ..signals.take()
+        },
     })
 }
 

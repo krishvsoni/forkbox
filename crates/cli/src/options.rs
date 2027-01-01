@@ -22,6 +22,8 @@ pub enum Command {
     Tiers(PolicyOptions),
     #[command(about = "Remove sandboxes that a crash left behind, then free their share")]
     Sweep(PolicyOptions),
+    #[command(about = "Show denials, limits and cleanup health from the host records")]
+    Report(ReportOptions),
 }
 
 #[derive(Args)]
@@ -47,7 +49,14 @@ pub struct RunOptions {
     pub harness: PathBuf,
     #[arg(long, default_value = "runs", help = "Folder for run records")]
     pub output: PathBuf,
-    #[arg(long, help = "Replay a JSON plan instead of calling Claude")]
+    #[arg(
+        long,
+        conflicts_with = "script",
+        value_name = "PROVIDER[:MODEL]",
+        help = "Model that drives the agent, for example openai or xai:grok-4.7; providers are set in default.toml"
+    )]
+    pub model: Option<String>,
+    #[arg(long, help = "Replay a JSON plan instead of calling a model")]
     pub script: Option<PathBuf>,
     #[arg(
         long,
@@ -64,6 +73,25 @@ pub struct RunOptions {
     pub branch: Option<String>,
     #[arg(long, default_value = "main", help = "Branch the new one starts from")]
     pub base: String,
+}
+
+#[derive(Args)]
+pub struct ReportOptions {
+    #[arg(long, default_value = "runs", help = "Folder with run records")]
+    pub records: PathBuf,
+    #[arg(long, help = "Show one run step by step")]
+    pub run: Option<String>,
+    #[arg(long, value_enum, default_value = "text")]
+    pub format: ReportFormat,
+    #[command(flatten)]
+    pub policy: PolicyOptions,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ReportFormat {
+    Text,
+    Json,
+    Prometheus,
 }
 
 #[derive(Args)]

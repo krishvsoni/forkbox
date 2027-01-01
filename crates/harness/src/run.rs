@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use forkbox_artifact::{ArtifactGate, Deliverable};
 use forkbox_control::{ControlDaemon, RpcError};
+use forkbox_core::denial::{ArtifactDenial, Witness};
 use forkbox_core::event::{HostEvent, Stage};
 use forkbox_core::identity::{OperatorId, RunId, RunIdentity, TenantId};
 use forkbox_core::isolation::{IsolationTier, Trust};
@@ -14,6 +15,7 @@ use forkbox_core::secrets::SecretScanner;
 use forkbox_core::telemetry::Telemetry;
 use forkbox_egress::{Broker, EgressError, EgressSession, Leases, Upstream, Vault};
 use forkbox_policy::{IsolationDenial, IsolationPolicy, IsolationRequest, PatchPolicy, PolicyGate};
+use forkbox_protocol::export::RefusalCause;
 use forkbox_sandbox::{
     ChannelKind, Exported, IsolationDriver, ResourceLimits, Sandbox, SandboxError, TeardownStep,
 };
@@ -156,6 +158,7 @@ pub async fn execute(
         tier: driver.tier(),
         required_tier: isolation.required_tier,
         reason: isolation.reason,
+        model: backends.planner.model().to_owned(),
     });
 
     let mut session = Session {
@@ -306,7 +309,18 @@ impl Session<'_> {
         if let Some(link) = &mut self.link {
             let _ = link.control.stop().await;
         }
-        let stopped = sandbox.stop().await;
+        let stopped = sandbox.stop().await.map(|signals| {
+            if !signals.is_quiet() {
+                telemetry.record(HostEvent::LimitsHit {
+                    witness: Witness::Host,
+                    blocked_calls: signals.blocked_calls,
+                    process_limit: signals.process_limit,
+                    memory_kills: signals.memory_kills,
+                    open_file_limit: signals.open_file_limit,
+                    calls_uncounted: signals.calls_uncounted,
+                });
+            }
+        });
 
         enter(&telemetry, Stage::Revoke);
         if let Some(mut link) = self.link.take() {
@@ -339,7 +353,10 @@ impl Session<'_> {
             });
         }
         destroyed?;
-        Ok(exported.unwrap_or_else(|error| Exported::Refused(error.to_string())))
+        Ok(exported.unwrap_or_else(|error| Exported::Refused {
+            cause: RefusalCause::Failed,
+            reason: error.to_string(),
+        }))
     }
 }
 
@@ -353,6 +370,11 @@ async fn launch(
     let began = Instant::now();
     let launched = driver.launch(&identity.sandbox, limits).await;
     let sandbox = launched.inspect_err(|error| fail(telemetry, &error.to_string()))?;
+    if sandbox.orphans_removed() > 0 {
+        telemetry.record(HostEvent::OrphansRemoved {
+            sandboxes: sandbox.orphans_removed(),
+        });
+    }
     telemetry.record(HostEvent::SandboxReady {
         start: sandbox.origin().to_owned(),
         elapsed_ms: u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX),
@@ -393,8 +415,9 @@ fn judge(
     directory: &std::path::Path,
     telemetry: &Telemetry,
 ) -> Result<Verdict, RunError> {
-    let reject = |reason: String| {
+    let reject = |kind: ArtifactDenial, reason: String| {
         telemetry.record(HostEvent::ArtifactRejected {
+            kind,
             reason: reason.clone(),
         });
         Ok(Verdict::Rejected { reason })
@@ -402,11 +425,19 @@ fn judge(
     let artifact = match exported {
         Exported::File(artifact) => artifact,
         Exported::Missing => return Ok(Verdict::Missing),
-        Exported::Refused(reason) => return reject(reason),
+        Exported::Refused { cause, reason } => {
+            let kind = match cause {
+                RefusalCause::UnsafePath => ArtifactDenial::UnsafePath,
+                RefusalCause::NotAFile => ArtifactDenial::NotAFile,
+                RefusalCause::TooLarge => ArtifactDenial::Oversized,
+                RefusalCause::Failed => ArtifactDenial::ExportFailed,
+            };
+            return reject(kind, reason);
+        }
     };
     let reviewed = match artifacts.review(artifact, kind) {
         Ok(reviewed) => reviewed,
-        Err(rejection) => return reject(rejection.to_string()),
+        Err(rejection) => return reject(rejection.kind(), rejection.to_string()),
     };
     let content = reviewed.content.into_untrusted_inner();
     if reviewed.files.is_empty() {

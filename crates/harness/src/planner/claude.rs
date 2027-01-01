@@ -1,90 +1,81 @@
 use anthropic::Client;
 use anthropic::types::beta::messages::{
     BetaCacheControl, BetaEffortLevel, BetaFallbacksParam, BetaMessage, BetaMessageParam,
-    BetaOutputConfig, BetaStopReason, BetaThinkingConfigAdaptive, BetaTool,
+    BetaOutputConfig, BetaStopReason, BetaThinkingConfigAdaptive, BetaTool, BetaToolInputSchema,
     BetaToolResultBlockParam, BetaToolUseBlock, MessageCreateParams,
 };
 use async_trait::async_trait;
-use forkbox_policy::{CommandProposal, Proposal};
-use schemars::JsonSchema;
-use serde::Deserialize;
 
+use super::settings::Effort;
+use super::tools;
 use super::{Briefing, Observation, Planner, PlannerError, ProposedCall};
 
-const MODEL: &str = "claude-opus-5-6";
 const MAX_TOKENS: i64 = 64_000;
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
+const WITHOUT_THINKING: &str = "claude-haiku-4";
+const WITH_FALLBACKS: [&str; 3] = ["claude-fable-5-", "claude-opus-5", "claude-sonnet-5-"];
 
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct RunCommand {
-    #[schemars(
-        description = "Bare program name, for example npm, node or git. There is no shell."
-    )]
-    program: String,
-    #[schemars(description = "Arguments, one per element")]
-    args: Vec<String>,
-    #[schemars(description = "Directory relative to the repository root, empty for the root")]
-    cwd: String,
-    #[schemars(description = "Text piped to the program, for example a patch for git apply")]
-    stdin: Option<String>,
+struct Support {
+    thinking: bool,
+    fallbacks: bool,
 }
 
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct LoadSkill {
-    #[schemars(description = "Name from the skill list")]
-    name: String,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct SealNetwork {}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct Finish {
-    #[schemars(description = "What changed, what was verified and what is still uncertain")]
-    summary: String,
+impl Support {
+    fn of(model: &str) -> Self {
+        Self {
+            thinking: !model.starts_with(WITHOUT_THINKING),
+            fallbacks: WITH_FALLBACKS
+                .iter()
+                .any(|family| model.starts_with(family)),
+        }
+    }
 }
 
 pub struct ClaudePlanner {
     client: Client,
+    name: String,
     params: MessageCreateParams,
 }
 
 impl ClaudePlanner {
-    pub fn from_env(briefing: Briefing) -> Result<Self, PlannerError> {
+    pub fn from_env(
+        model: &str,
+        effort: Option<Effort>,
+        briefing: Briefing,
+    ) -> Result<Self, PlannerError> {
         let client = Client::from_env().map_err(|error| PlannerError::Api(error.to_string()))?;
-        Ok(Self::new(client, briefing))
+        Ok(Self::new(client, model, effort, briefing))
     }
 
-    pub fn new(client: Client, briefing: Briefing) -> Self {
+    pub fn new(client: Client, model: &str, effort: Option<Effort>, briefing: Briefing) -> Self {
+        let support = Support::of(model);
         let question = BetaMessageParam::user(briefing.task);
-        let params = MessageCreateParams::new(MODEL, [question], MAX_TOKENS)
+        let mut params = MessageCreateParams::new(model, [question], MAX_TOKENS)
             .system(briefing.system)
-            .thinking(BetaThinkingConfigAdaptive::new())
-            .output_config(BetaOutputConfig::new().effort(BetaEffortLevel::High))
-            .cache_control(BetaCacheControl::ephemeral())
-            .add_beta(FALLBACK_BETA)
-            .fallbacks(BetaFallbacksParam::Default)
-            .add_tool(tool::<RunCommand>(
-                "run_command",
-                "Run one allowlisted program inside the sandbox",
-            ))
-            .add_tool(tool::<LoadSkill>(
-                "load_skill",
-                "Read a skill, or one of its references as skill/topic",
-            ))
-            .add_tool(tool::<SealNetwork>(
-                "seal_network",
-                "Permanently disconnect the sandbox from the network and enter the test phase",
-            ))
-            .add_tool(tool::<Finish>(
-                "finish",
-                "End the run and hand over the working tree",
-            ));
-        Self { client, params }
+            .cache_control(BetaCacheControl::ephemeral());
+        if support.thinking {
+            params = params.thinking(BetaThinkingConfigAdaptive::new());
+            if let Some(effort) = effort {
+                params = params.output_config(BetaOutputConfig::new().effort(level(effort)));
+            }
+        }
+        if support.fallbacks {
+            params = params
+                .add_beta(FALLBACK_BETA)
+                .fallbacks(BetaFallbacksParam::Default);
+        }
+        for tool in tools::all() {
+            params = params.add_tool(
+                BetaTool::new(tool.name, BetaToolInputSchema::from_raw(tool.schema))
+                    .description(tool.description)
+                    .eager_input_streaming(true),
+            );
+        }
+        Self {
+            client,
+            name: model.to_owned(),
+            params,
+        }
     }
 
     async fn ask(&self) -> Result<BetaMessage, PlannerError> {
@@ -104,6 +95,10 @@ impl ClaudePlanner {
 
 #[async_trait]
 impl Planner for ClaudePlanner {
+    fn model(&self) -> &str {
+        &self.name
+    }
+
     async fn next(
         &mut self,
         observations: Vec<Observation>,
@@ -129,10 +124,13 @@ impl Planner for ClaudePlanner {
     }
 }
 
-fn tool<T: JsonSchema>(name: &str, description: &str) -> BetaTool {
-    BetaTool::for_type::<T>(name)
-        .description(description)
-        .eager_input_streaming(true)
+fn level(effort: Effort) -> BetaEffortLevel {
+    match effort {
+        Effort::Low => BetaEffortLevel::Low,
+        Effort::Medium => BetaEffortLevel::Medium,
+        Effort::High => BetaEffortLevel::High,
+        Effort::Xhigh => BetaEffortLevel::XHigh,
+    }
 }
 
 fn tool_result(observation: Observation) -> BetaToolResultBlockParam {
@@ -157,38 +155,6 @@ fn drop_refused_attempt(reply: &mut BetaMessage) {
 fn propose(call: &BetaToolUseBlock) -> ProposedCall {
     ProposedCall {
         id: call.id.clone(),
-        proposal: parse(call),
-    }
-}
-
-fn parse(call: &BetaToolUseBlock) -> Result<Proposal, String> {
-    let invalid = |error: anthropic::error::ParseJsonError| format!("invalid input: {error}");
-    match call.name.as_str() {
-        "run_command" => call
-            .parse_input::<RunCommand>()
-            .map(|input| {
-                Proposal::RunCommand(CommandProposal {
-                    program: input.program,
-                    args: input.args,
-                    cwd: input.cwd,
-                    stdin: input.stdin,
-                })
-            })
-            .map_err(invalid),
-        "load_skill" => call
-            .parse_input::<LoadSkill>()
-            .map(|input| Proposal::LoadSkill { name: input.name })
-            .map_err(invalid),
-        "seal_network" => call
-            .parse_input::<SealNetwork>()
-            .map(|SealNetwork {}| Proposal::SealNetwork)
-            .map_err(invalid),
-        "finish" => call
-            .parse_input::<Finish>()
-            .map(|input| Proposal::Finish {
-                summary: input.summary,
-            })
-            .map_err(invalid),
-        _ => Err("unknown tool".to_owned()),
+        proposal: tools::parse(&call.name, &call.input.to_string()),
     }
 }

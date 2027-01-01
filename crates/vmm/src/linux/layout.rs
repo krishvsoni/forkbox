@@ -51,6 +51,14 @@ impl Layout {
         self.snapshots().join(name)
     }
 
+    pub(crate) fn refusals(&self, role: Role) -> PathBuf {
+        self.jail(role).join("refused-calls")
+    }
+
+    pub(crate) fn reaper_log(&self) -> PathBuf {
+        self.root.join("reaper.log")
+    }
+
     pub(crate) fn blank_disk(&self) -> PathBuf {
         self.jail(Role::Template).join("blank")
     }

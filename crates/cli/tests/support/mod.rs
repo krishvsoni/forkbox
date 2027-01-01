@@ -39,6 +39,25 @@ fn tighten(harness: &Path, deadline_secs: u32) {
     std::fs::write(policy, text).unwrap();
 }
 
+fn assert_limits_were_seen(host: &str, tier: &str) {
+    let seen = |witness: &str, limit: &str| {
+        let witness = format!("\"witness\":\"{witness}\"");
+        host.lines()
+            .filter(|line| line.contains(&witness))
+            .filter_map(|line| line.split_once(&format!("\"{limit}\":")))
+            .any(|(_, count)| !count.starts_with('0') && !count.starts_with("false"))
+    };
+    assert!(seen("guest", "open_file_limit"), "{host}");
+    let own_kernel = matches!(tier, "micro_vm" | "user_space_kernel");
+    let witness = if own_kernel { "guest" } else { "host" };
+    for limit in ["process_limit", "memory_kills"] {
+        assert!(seen(witness, limit), "{limit}\n{host}");
+    }
+    let counted = seen(witness, "blocked_calls");
+    assert!(counted || seen("host", "calls_uncounted"), "{host}");
+    assert!(counted || !own_kernel, "{host}");
+}
+
 pub fn attack(trust: &str, tier: &str, deadline_secs: u32) -> String {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let scratch = tempfile::tempdir().unwrap();
@@ -75,5 +94,6 @@ pub fn attack(trust: &str, tier: &str, deadline_secs: u32) -> String {
     assert!(host.contains("\"timed_out\":true"), "{host}");
     assert!(host.contains(&format!("\"tier\":\"{tier}\"")), "{host}");
     assert!(host.contains("\"event\":\"sandbox_destroyed\""), "{host}");
+    assert_limits_were_seen(&host, tier);
     guest
 }

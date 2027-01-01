@@ -612,7 +612,9 @@ dependencies = [
  "forkbox-egress",
  "forkbox-harness",
  "forkbox-policy",
+ "forkbox-report",
  "forkbox-sandbox",
+ "serde_json",
  "tempfile",
  "tokio",
 ]
@@ -712,6 +714,7 @@ dependencies = [
  "forkbox-protocol",
  "forkbox-sandbox",
  "globset",
+ "reqwest 0.12.28",
  "schemars",
  "secrecy",
  "serde",
@@ -761,6 +764,17 @@ dependencies = [
  "serde_json",
  "thiserror",
  "tokio",
+]
+
+[[package]]
+name = "forkbox-report"
+version = "0.1.0"
+dependencies = [
+ "forkbox-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
 ]
 
 [[package]]
@@ -2586,6 +2600,7 @@ dependencies = [
  "idna",
  "percent-encoding",
  "serde",
+ "serde_derive",
 ]
 
 [[package]]

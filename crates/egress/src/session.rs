@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use forkbox_core::denial::RpcDenial;
 use forkbox_core::event::HostEvent;
 use forkbox_core::telemetry::Telemetry;
 use forkbox_protocol::egress::{Downbound, Grant, Upbound};
@@ -33,6 +34,7 @@ pub struct EgressSession {
     capability: Arc<Capability>,
     broker: Arc<Broker>,
     task: JoinHandle<()>,
+    telemetry: Telemetry,
 }
 
 impl EgressSession {
@@ -66,7 +68,7 @@ impl EgressSession {
             authority,
             broker: Arc::clone(&broker),
             capability: Arc::clone(&capability),
-            telemetry,
+            telemetry: telemetry.clone(),
         });
         let task = tokio::spawn(async move {
             let (replies, outbox) = mpsc::channel(MAX_IN_FLIGHT);
@@ -76,6 +78,7 @@ impl EgressSession {
             capability,
             broker,
             task,
+            telemetry,
         })
     }
 
@@ -83,6 +86,7 @@ impl EgressSession {
         self.capability.revoke();
         self.task.abort();
         let _ = self.task.await;
+        self.telemetry.record(HostEvent::CapabilityRevoked);
         self.broker.release().await;
     }
 }
@@ -129,6 +133,7 @@ where
             Ok(Upbound::Ready) | Err(FrameError::Closed) => return,
             Err(error) => {
                 gateway.telemetry.record(HostEvent::RpcRejected {
+                    kind: RpcDenial::BrokenProtocol,
                     reason: format!("egress channel: {error}"),
                 });
                 return;

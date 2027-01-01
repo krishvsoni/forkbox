@@ -1,3 +1,4 @@
+use forkbox_core::denial::ArtifactDenial;
 use forkbox_core::secrets::SecretScanner;
 use forkbox_core::trust::Untrusted;
 use forkbox_policy::{IsolationRequest, PatchPolicy, PatchPolicyError};
@@ -56,6 +57,22 @@ pub enum Rejection {
     ModeChange(String),
     #[error("result contains something shaped like a secret: {0}")]
     Secret(&'static str),
+}
+
+impl Rejection {
+    pub fn kind(&self) -> ArtifactDenial {
+        match self {
+            Self::TooLarge | Self::TooManyFiles => ArtifactDenial::Oversized,
+            Self::Malformed(DiffError::UnsafePath(_)) => ArtifactDenial::UnsafePath,
+            Self::Malformed(DiffError::SpecialFile(_)) => ArtifactDenial::NotAFile,
+            Self::Protected { .. } | Self::Policy(_) => ArtifactDenial::ProtectedFile,
+            Self::ModeChange(_) => ArtifactDenial::ModeChange,
+            Self::Secret(_) => ArtifactDenial::Secret,
+            Self::NotText | Self::Malformed(_) | Self::Report(_) | Self::Table(_) => {
+                ArtifactDenial::Malformed
+            }
+        }
+    }
 }
 
 #[derive(Debug)]

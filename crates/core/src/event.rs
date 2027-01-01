@@ -1,8 +1,9 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
+use crate::denial::{ArtifactDenial, CapabilityDenial, EgressDenial, RpcDenial, Witness};
 use crate::isolation::{IsolationTier, Trust};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Stage {
     Launch,
@@ -22,7 +23,7 @@ pub enum Stage {
     Publish,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum HostEvent {
     RunStarted {
@@ -30,6 +31,8 @@ pub enum HostEvent {
         tier: IsolationTier,
         required_tier: IsolationTier,
         reason: String,
+        #[serde(default)]
+        model: String,
     },
     StageEntered {
         stage: Stage,
@@ -57,7 +60,25 @@ pub enum HostEvent {
         timed_out: bool,
         elapsed_ms: u64,
     },
+    LimitsHit {
+        witness: Witness,
+        blocked_calls: u64,
+        process_limit: u64,
+        memory_kills: u64,
+        open_file_limit: u64,
+        #[serde(default)]
+        calls_uncounted: bool,
+    },
+    OutputScrubbed {
+        patterns: usize,
+    },
+    OrphansRemoved {
+        sandboxes: usize,
+    },
+    CapabilityRevoked,
     RpcRejected {
+        #[serde(default)]
+        kind: RpcDenial,
         reason: String,
     },
     EgressForwarded {
@@ -68,6 +89,8 @@ pub enum HostEvent {
         credential: Option<String>,
     },
     EgressDenied {
+        #[serde(default)]
+        kind: EgressDenial,
         method: String,
         target: String,
         reason: String,
@@ -85,6 +108,8 @@ pub enum HostEvent {
         reason: String,
     },
     CapabilityDenied {
+        #[serde(default)]
+        kind: CapabilityDenial,
         reason: String,
     },
     ArtifactDelivered {
@@ -92,6 +117,8 @@ pub enum HostEvent {
         files: Vec<String>,
     },
     ArtifactRejected {
+        #[serde(default)]
+        kind: ArtifactDenial,
         reason: String,
     },
     BranchPublished {
