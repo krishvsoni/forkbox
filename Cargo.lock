@@ -544,6 +544,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "forkbox-confine"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "rustix",
+ "seccompiler",
+ "thiserror",
+]
+
+[[package]]
 name = "forkbox-control"
 version = "0.1.0"
 dependencies = [
@@ -591,13 +601,12 @@ dependencies = [
 name = "forkbox-guest"
 version = "0.1.0"
 dependencies = [
+ "forkbox-confine",
  "forkbox-protocol",
  "http-body-util",
  "hyper",
  "hyper-util",
- "libc",
  "rustix",
- "seccompiler",
  "tar",
  "thiserror",
  "tokio",
@@ -683,6 +692,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "forkbox-confine",
  "forkbox-hypervisor",
  "forkbox-protocol",
  "libc",

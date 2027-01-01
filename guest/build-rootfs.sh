@@ -20,6 +20,15 @@ chroot "$work" /sbin/apk add --no-cache --quiet nodejs npm git \
 chroot "$work" /sbin/apk del --quiet apk-tools
 rm -rf "$work/etc/resolv.conf" "$work/var/cache/apk"
 
+for path in usr/sbin/crond usr/bin/crontab bin/su bin/login sbin/getty; do
+  rm -f "$work/$path"
+done
+for name in sshd dropbear sudo doas su crond crontab login getty; do
+  if [ -n "$(find "$work" -xdev -name "$name" ! -type d)" ]; then
+    echo "the guest image must not contain $name" >&2
+    exit 1
+  fi
+done
 find "$work" -xdev -type f -perm /6000 -exec chmod a-s {} +
 mkdir -p "$work/workspace" "$work/cgroup"
 echo 'sandbox:x:10001:10001::/workspace/home:/sbin/nologin' >> "$work/etc/passwd"

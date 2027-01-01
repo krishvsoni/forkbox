@@ -11,11 +11,10 @@ workspace = true
 [dependencies]
 
 [target.'cfg(target_os = "linux")'.dependencies]
+forkbox-confine.workspace = true
 forkbox-protocol.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
-libc.workspace = true
-seccompiler.workspace = true
 vsock.workspace = true
 hyper-util.workspace = true
 rustix.workspace = true

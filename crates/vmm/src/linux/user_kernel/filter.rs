@@ -1,6 +1,5 @@
+use forkbox_confine::filter::{self, always, argument_is, pretend_missing, without_namespaces};
 use seccompiler::SeccompAction;
-
-use super::super::syscalls::{self, always, argument_is, pretend_missing, without_namespaces};
 
 macro_rules! syscalls {
     ($($name:ident)*) => { [$(libc::$name),*] };
@@ -43,5 +42,5 @@ pub(super) fn install() -> anyhow::Result<()> {
     for syscall in [libc::SYS_socket, libc::SYS_socketpair] {
         rules.insert(syscall, argument_is(0, [libc::AF_UNIX])?);
     }
-    syscalls::install(rules, SeccompAction::KillProcess)
+    Ok(filter::install(rules, SeccompAction::KillProcess)?)
 }

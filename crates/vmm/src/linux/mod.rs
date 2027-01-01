@@ -8,7 +8,6 @@ mod mounts;
 mod privileges;
 mod shape;
 mod supervise;
-mod syscalls;
 mod user_kernel;
 
 use std::path::PathBuf;

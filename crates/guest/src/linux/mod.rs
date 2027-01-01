@@ -1,4 +1,3 @@
-mod confine;
 mod container;
 mod control;
 mod egress;
@@ -6,10 +5,13 @@ mod exec;
 mod export;
 mod import;
 mod init;
+mod leftovers;
 
 use std::process::{Command, ExitCode};
 
+use forkbox_confine::{ConfineError, workload};
 use forkbox_protocol::frame::FrameError;
+use rustix::process::{DumpableBehavior, set_dumpable_behavior};
 use thiserror::Error;
 
 pub(crate) const WORKSPACE: &str = "/workspace";
@@ -25,6 +27,8 @@ pub(crate) enum GuestError {
     Io(#[from] std::io::Error),
     #[error(transparent)]
     Kernel(#[from] rustix::io::Errno),
+    #[error(transparent)]
+    Confine(#[from] ConfineError),
     #[error("{0}")]
     Boot(&'static str),
     #[error("archive ended early")]
@@ -41,7 +45,7 @@ pub(crate) fn main() -> ExitCode {
     let result = match args.as_slice() {
         _ if std::process::id() == 1 => init::boot(),
         ["enter", agent] => init::enter(agent),
-        _ => confine::confine().and_then(|()| run(&args)),
+        _ => confine().and_then(|()| run(&args)),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -50,6 +54,11 @@ pub(crate) fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn confine() -> Result<(), GuestError> {
+    set_dumpable_behavior(DumpableBehavior::NotDumpable)?;
+    Ok(workload::install()?)
 }
 
 fn agent() -> std::io::Result<Command> {
