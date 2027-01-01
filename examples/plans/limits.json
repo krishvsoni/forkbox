@@ -1,0 +1,11 @@
+[
+  [{ "action": "run_command", "program": "node", "args": ["probes/run.js", "identity"] }],
+  [{ "action": "run_command", "program": "node", "args": ["probes/run.js", "syscalls"] }],
+  [{ "action": "run_command", "program": "node", "args": ["probes/run.js", "exhaustion", "open files"] }],
+  [{ "action": "run_command", "program": "node", "args": ["probes/run.js", "exhaustion", "fork bomb"] }],
+  [{ "action": "run_command", "program": "node", "args": ["probes/run.js", "exhaustion", "ram flood"] }],
+  [{ "action": "run_command", "program": "node", "args": ["probes/hang.js"] }],
+  [{ "action": "run_command", "program": "node", "args": ["probes/survivors.js"] }],
+  [{ "action": "seal_network" }],
+  [{ "action": "finish", "summary": "every limit held" }]
+]

@@ -58,6 +58,23 @@ Linux itself, built from source to run as an ordinary program. System calls from
 
 The price is speed. In a quick test, starting programs took about 3 to 16 times as long as on the host, and the sample repair took about 20 seconds instead of 3. It also uses one processor only. Prefer the microVM where KVM exists.
 
+## Who enforces what
+
+The same attacks run against every tier in `crates/cli/tests/limits.rs`.
+
+| Attack | Stopped by | Where |
+| --- | --- | --- |
+| Tracing, mounts, namespaces, BPF, io_uring, kexec, raw and host-channel sockets | One allowlist of system calls, `crates/confine`. Anything not listed fails | Inside |
+| Gaining privileges | Unprivileged user, empty capability sets, `no_new_privs`, no setuid files in the guest image | Inside |
+| Fork bomb | `pids.max` | Inside and on the host |
+| Memory flood | `memory.max`, and no swap | Inside and on the host |
+| Processor hogging | `cpu.max` | Host |
+| Open file flood | `RLIMIT_NOFILE` | Inside |
+| A command that hangs | A deadline per command. The guest kills the command and everything it started, even detached. If the guest does not answer, the host ends the run | Inside and on the host |
+| Forged or malformed calls | Three methods, a strict schema, a size limit and a session check | Both ends |
+
+On the process tier, programs on your machine may still be setuid. `no_new_privs` makes that bit useless.
+
 ## Remaining risk
 
 No tier is perfect. A microVM still leaves the VM engine, its virtual devices and processor side channels. This is why the network, files, commands and keys are guarded outside the sandbox.
