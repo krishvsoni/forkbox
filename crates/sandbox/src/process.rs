@@ -7,6 +7,23 @@ use tokio::time::timeout;
 
 use crate::driver::{Channel, SandboxError};
 
+const INHERITED: [&str; 14] = [
+    "APPDATA",
+    "FORKBOX_CONSOLE",
+    "HOME",
+    "LOCALAPPDATA",
+    "PATH",
+    "PROGRAMDATA",
+    "SYSTEMDRIVE",
+    "SYSTEMROOT",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "USERNAME",
+    "USERPROFILE",
+    "WINDIR",
+];
+
 #[derive(Debug, Clone)]
 pub(crate) struct Launcher {
     program: String,
@@ -89,6 +106,12 @@ impl Launcher {
         command
             .args(&self.prefix)
             .args(args)
+            .env_clear()
+            .envs(
+                INHERITED
+                    .iter()
+                    .filter_map(|name| Some((name, std::env::var_os(name)?))),
+            )
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .kill_on_drop(true);
@@ -98,4 +121,25 @@ impl Launcher {
 
 pub(crate) fn owned(args: &[&str]) -> Vec<String> {
     args.iter().map(|arg| (*arg).to_owned()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn host_variables_stop_at_the_launcher() {
+        assert!(std::env::var_os("CARGO_PKG_NAME").is_some());
+        let (program, prefix) = if cfg!(windows) {
+            ("cmd.exe", owned(&["/c", "set"]))
+        } else {
+            ("env", Vec::new())
+        };
+        let printed = Launcher::new(program, prefix)
+            .run("list variables", &[], Duration::from_secs(20))
+            .await
+            .unwrap();
+        assert!(printed.to_ascii_uppercase().contains("PATH="));
+        assert!(!printed.contains("CARGO_"), "{printed}");
+    }
 }

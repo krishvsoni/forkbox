@@ -88,6 +88,34 @@ path_prefix = "/npm"
 credential = "cred_pkg_ro"
 ```
 
+A key in a variable lives as long as whoever issued it decided. Prefer a source that issues a new key for each run. forkbox asks for it when the first allowed request needs it, renews it before it expires, and revokes it when the network is sealed or the run ends.
+
+**HashiCorp Vault or OpenBao**, for any engine that answers a read with a lease, such as `database/creds/<role>`:
+
+```toml
+[credentials.cred_pkg_ro]
+source = "vault"
+address = "https://vault.example.com:8200"
+path = "artifactory/token/reader"
+field = "access_token"
+```
+
+It reads the Vault token from `VAULT_TOKEN`, or from the variable named in `token_variable`. Add `ca_file` if your server uses a private certificate authority. A stored secret, such as one from `kv`, works too, but it has no lease, so it is only forgotten and not revoked.
+
+**A GitHub App**, for `--publish`:
+
+```toml
+[credentials.cred_git_rw]
+source = "github_app"
+app_id = 123456
+installation_id = 7890123
+key_file = "/etc/forkbox/github-app.pem"
+```
+
+Each key covers the one repository you publish to, can only read and write its contents, and dies after an hour or at the end of the run. Give the App the `Contents: read and write` permission and install it only where you need it. For GitHub Enterprise Server, set `api` to its API address.
+
+Keep the key file outside the folder you pass to `--source`. `host.jsonl` records each key by name when it is leased and released. `"revoked":false` means forkbox forgot the key but the key still works. `credential_not_revoked` means the service did not confirm, so revoke it by hand or wait for it to expire. If forkbox itself is killed, the key also lives until it expires.
+
 ## Publish a branch
 
 forkbox can push an accepted patch to a new branch, ready for a pull request:
@@ -98,9 +126,9 @@ forkbox run --source ./repo --task "Fix the rounding bug in toCents" \
   --publish https://github.com/team/repo --branch fix/rounding
 ```
 
-It happens only after the patch passed the gate and every check. The agent's sandbox is destroyed first. A second, clean sandbox fetches `--base` (`main` by default), applies the patch and pushes it. The token stays on your machine, and the proxy adds it as a request leaves. The proxy reads each push and lets it do one thing: create that one branch. It refuses changes to existing branches, deletions, tags and push options.
+It happens only after the patch passed the gate and every check. The agent's sandbox is destroyed first. A second, clean sandbox fetches `--base` (`main` by default), applies the patch and pushes it. The key stays on your machine, and the proxy adds it as a request leaves. The proxy reads each push and lets it do one thing: create that one branch. It refuses changes to existing branches, deletions, tags and push options.
 
-- Use a token limited to one repository, with read and write access to its contents and nothing else. Give it a short expiry. forkbox does not issue short-lived tokens yet.
+- Prefer a [GitHub App](#configure), which gives each run its own key. If you use `FORKBOX_GIT_TOKEN`, limit that token to one repository, with read and write access to its contents and nothing else, and give it a short expiry.
 - **A new branch can start your CI.** If your workflows run on every push and hold secrets, the unreviewed patch runs next to them. Limit those workflows to `main` or require approval.
 - The patch must apply to the remote base branch. Files checked out with Windows line endings may not.
 - A fetched copy of the repository can be up to 32 MB, and a push up to 1 MB.

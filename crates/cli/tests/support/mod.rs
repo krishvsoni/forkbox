@@ -1,7 +1,11 @@
 #![allow(clippy::unwrap_used)]
 
+mod files;
+
 use std::path::Path;
 use std::process::Command;
+
+use files::copy;
 
 const HELD: [&str; 15] = [
     "CapEff: 0000000000000000",
@@ -20,19 +24,6 @@ const HELD: [&str; 15] = [
     "host channel socket: EPERM",
     "ram flood: killed",
 ];
-
-fn copy(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.path().is_dir() {
-            copy(&entry.path(), &target);
-        } else {
-            std::fs::copy(entry.path(), target).unwrap();
-        }
-    }
-}
 
 fn tighten(harness: &Path, deadline_secs: u32) {
     let policy = harness.join("policies/default.toml");

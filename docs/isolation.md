@@ -62,7 +62,7 @@ The price is speed. In a quick test, starting programs took about 3 to 16 times 
 
 ## Who enforces what
 
-The same attacks run against every tier in `limits.rs`, `files.rs` and `egress.rs` under `crates/cli/tests`. In `neighbours.rs`, one sandbox runs the limit attacks while others keep repairing code beside it.
+The same attacks run against every tier in `limits.rs`, `files.rs`, `egress.rs` and `credentials.rs` under `crates/cli/tests`. In `neighbours.rs`, one sandbox runs the limit attacks while others keep repairing code beside it.
 
 | Attack | Stopped by | Where |
 | --- | --- | --- |
@@ -79,6 +79,9 @@ The same attacks run against every tier in `limits.rs`, `files.rs` and `egress.r
 | Private networks, cloud metadata and direct DNS | No network interface except loopback, so there is no route. The proxy also refuses literal addresses and names that resolve to a private one | Inside and on the host |
 | `CONNECT`, tunnels and hidden destinations in HTTPS | The proxy opens every connection and checks the real host, method and path. Anything it cannot read is dropped | Host |
 | DNS rebinding and redirects | The connection uses only the addresses that passed, and every redirect is checked again without the key | Host |
+| Looking for keys in the environment, on disk or in memory | No key enters the sandbox. The program that starts it does not inherit your variables either | Host |
+| Forged identity or `Authorization` headers | Dropped. The proxy knows the run from the channel it opened | Host |
+| A replayed or expired proxy token | One increasing number per request, an expiry, and revocation at the seal | Host |
 | Forged or malformed calls | Three methods, a strict schema, a size limit and a session check | Both ends |
 
 On the process tier, programs on your machine may still be setuid. `no_new_privs` makes that bit useless.

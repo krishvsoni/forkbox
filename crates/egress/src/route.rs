@@ -41,6 +41,12 @@ pub struct EgressPolicy {
 }
 
 impl Route {
+    pub(crate) fn repository(&self) -> Option<String> {
+        let path = self.path_prefix.trim_matches('/');
+        let name = path.strip_suffix(".git").unwrap_or(path);
+        self.git.as_ref().map(|_| name.to_owned())
+    }
+
     pub(crate) fn admit(&self, method: &str, url: &Url, body: &[u8]) -> Result<(), Refusal> {
         match &self.git {
             Some(scope) => Ok(scope.check(method, url, &self.path_prefix, body)?),

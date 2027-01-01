@@ -73,7 +73,7 @@ The sandbox is a microVM unless the operator trusts the code more. See [isolatio
 | Commands channel | `protocol::control` | `run_cmd`, `status`, `stop` and nothing else |
 | Web requests channel | `protocol::egress` | The guest has no network interface except loopback |
 | Egress broker | `egress` | Host, method and path allowlist; public addresses only; every redirect re-checked; each request number works once |
-| Vault | `egress::vault` | Secrets are read on the host and added on the outbound leg |
+| Vault | `egress::vault`, `egress::leases` | A key is leased on the host for one run, from HashiCorp Vault, OpenBao, a GitHub App or a variable. It is added on the outbound leg and handed back when the network is sealed |
 | Artifact gate | `artifact` | One strict format per workflow: patch, report or table. `patch.rego` blocks CI, build and hook files, then a secret scan; output stays untrusted |
 | Host log | `core::telemetry` | Separate file from guest output; the run stops if it cannot be written |
 
@@ -119,7 +119,8 @@ The sandbox is a microVM unless the operator trusts the code more. See [isolatio
 - A process and a container share the host kernel. They are only offered for code the operator vouches for.
 - The user-space kernel tier is slow and new. Its kernel is the real Linux, so a bug there gives control of an unprivileged, filtered process, not of the host.
 - Command output reaches the model. The artifact gate guards what lands on disk, not what the model reads.
-- The secret scan matches known shapes. Encoding a secret defeats it. Keeping secrets out of the sandbox is the real control.
+- The secret scan looks for the exact keys of this run, known shapes, and random values assigned to names like `token` or `password`. Encoding or splitting a secret defeats it. Keeping secrets out of the sandbox is the real control.
+- An upstream that repeats a key in its answer is cut off, unless it encodes the key first.
 - `patch.rego` covers known CI, build and hook files. A patch can still change code that CI runs, which is why it is delivered as untrusted.
 - An allowed host is a way out for data. A request to the package registry can carry a secret in its path. Seal the network early, and allow as few hosts as you can.
 - Tools that pin a certificate or bring their own trust store refuse the proxy's certificate.
@@ -133,9 +134,9 @@ The design has eight parts. The overview above is the first, and it is complete.
 | --- | --- | --- |
 | 2 Isolation tiers | Trust levels, tier selection, all four tiers | A macOS driver |
 | 3 Hardening | System call allowlist, non-root, no capabilities, no-new-privileges, memory, pid, fd and time limits | Denial signals from the guest |
-| 4 Export | All five steps, helper machine, patch policy in Rego | Wider secret scan |
+| 4 Export | All five steps, helper machine, patch policy in Rego | - |
 | 5 Egress | All five proxy steps, HTTPS opened at the proxy, offline test phase | Streaming bodies, HTTP/2 towards the guest |
-| 6 Credentials | Five checks, read-only routes, branch-aware Git push for `cred_git_rw` | Short-lived leases from a real vault |
+| 6 Credentials | Five checks, read-only routes, branch-aware Git push for `cred_git_rw`, keys leased per run and revoked | Other vaults, such as the cloud providers' own |
 | 7 Lifecycle | Ordered teardown, confirmation | Snapshot restore, RNG re-seed, quota ledger, fork |
 | 8 Observability | Four denial types with run and turn | Metrics, teardown health |
 

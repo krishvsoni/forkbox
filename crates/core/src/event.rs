@@ -65,6 +65,18 @@ pub enum HostEvent {
         target: String,
         reason: String,
     },
+    CredentialLeased {
+        credential: String,
+        expires_in_secs: Option<u64>,
+    },
+    CredentialReleased {
+        credential: String,
+        revoked: bool,
+    },
+    CredentialNotRevoked {
+        credential: String,
+        reason: String,
+    },
     CapabilityDenied {
         reason: String,
     },

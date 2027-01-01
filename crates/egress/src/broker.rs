@@ -6,15 +6,15 @@ use forkbox_core::telemetry::Telemetry;
 use forkbox_protocol::egress::{RESPONSE_BODY_LIMIT, Reply, Request};
 use url::Url;
 
-use crate::credential::Credential;
+use crate::leases::Leases;
 use crate::route::{EgressPolicy, Refusal, Route};
 use crate::upstream::{Upstream, UpstreamRequest, UpstreamResponse};
-use crate::vault::Vault;
 
 const MAX_REDIRECTS: usize = 5;
+const ENCODING: &str = "accept-encoding";
 const REQUEST_HEADERS: [&str; 6] = [
     "accept",
-    "accept-encoding",
+    ENCODING,
     "content-type",
     "git-protocol",
     "if-none-match",
@@ -31,7 +31,7 @@ const RESPONSE_HEADERS: [&str; 6] = [
 
 pub struct Broker {
     policy: EgressPolicy,
-    vault: Arc<dyn Vault>,
+    leases: Arc<Leases>,
     upstream: Arc<dyn Upstream>,
     telemetry: Telemetry,
 }
@@ -45,13 +45,13 @@ struct Denied {
 impl Broker {
     pub fn new(
         policy: EgressPolicy,
-        vault: Arc<dyn Vault>,
+        leases: Arc<Leases>,
         upstream: Arc<dyn Upstream>,
         telemetry: Telemetry,
     ) -> Self {
         Self {
             policy,
-            vault,
+            leases,
             upstream,
             telemetry,
         }
@@ -60,6 +60,10 @@ impl Broker {
     pub(crate) fn hosts(&self) -> Vec<String> {
         let hosts = self.policy.routes.iter().map(|route| route.host.clone());
         hosts.collect::<BTreeSet<_>>().into_iter().collect()
+    }
+
+    pub(crate) async fn release(&self) {
+        self.leases.release().await;
     }
 
     pub async fn handle(&self, request: Request) -> Reply {
@@ -117,23 +121,20 @@ impl Broker {
         method: &str,
         url: &Url,
         route: &Route,
-        headers: Vec<(String, String)>,
+        mut headers: Vec<(String, String)>,
         body: Vec<u8>,
     ) -> Result<UpstreamResponse, Denied> {
         route
             .admit(method, url, &body)
             .map_err(|refusal| Denied::by_policy(url.as_str(), &refusal))?;
-        let secret = route
-            .credential
-            .as_deref()
-            .map(|name| self.vault.reveal(name))
-            .transpose()
-            .map_err(|error| Denied::new(url, &error.to_string()))?;
-        let credential = secret.map(if route.git.is_some() {
-            Credential::GitToken
-        } else {
-            Credential::Bearer
-        });
+        let credential = match &route.credential {
+            Some(name) => {
+                headers.retain(|(header, _)| !header.eq_ignore_ascii_case(ENCODING));
+                let leased = self.leases.obtain(name, route.repository()).await;
+                Some(leased.map_err(|error| Denied::new(url, &error.to_string()))?)
+            }
+            None => None,
+        };
         let response = self
             .upstream
             .send(UpstreamRequest {
@@ -156,6 +157,12 @@ impl Broker {
             status: response.status,
             credential: route.credential.clone(),
         });
+        let mut values = response.headers.iter().map(|(_, value)| value.as_bytes());
+        if self.leases.leaks_into(&response.body)
+            || values.any(|value| self.leases.leaks_into(value))
+        {
+            return Err(Denied::new(url, "the answer repeats a credential"));
+        }
         Ok(response)
     }
 }

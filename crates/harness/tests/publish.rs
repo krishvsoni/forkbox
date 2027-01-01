@@ -9,7 +9,8 @@ use async_trait::async_trait;
 use forkbox_core::identity::{OperatorId, TenantId};
 use forkbox_core::isolation::Trust;
 use forkbox_egress::{
-    Upstream, UpstreamError, UpstreamRequest, UpstreamResponse, Vault, VaultError,
+    Lease, LeaseRequest, Release, Upstream, UpstreamError, UpstreamRequest, UpstreamResponse,
+    Vault, VaultError,
 };
 use forkbox_harness::{
     Backends, Config, GIT_CREDENTIAL, Publication, PublishTarget, RunPlan, RunReport,
@@ -17,7 +18,7 @@ use forkbox_harness::{
 };
 use forkbox_policy::{IsolationPolicy, PatchPolicy};
 use forkbox_sandbox::{IsolationDriver, LocalDriver, Wall};
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::ExposeSecret;
 use tokio::io::AsyncWriteExt;
 
 const TOKEN: &str = "planted-git-token";
@@ -27,15 +28,29 @@ fn harness_root() -> &'static Path {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../harness"))
 }
 
-struct PlantedVault;
+#[derive(Default)]
+struct PlantedVault {
+    calls: Mutex<Vec<String>>,
+}
 
+#[async_trait]
 impl Vault for PlantedVault {
-    fn reveal(&self, credential: &str) -> Result<SecretString, VaultError> {
-        if credential == GIT_CREDENTIAL {
-            Ok(TOKEN.into())
-        } else {
-            Err(VaultError::Unknown(credential.to_owned()))
-        }
+    async fn lease(&self, request: &LeaseRequest) -> Result<Lease, VaultError> {
+        assert_eq!(request.credential, GIT_CREDENTIAL);
+        let repository = request.repository.as_deref().unwrap();
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("lease {repository}"));
+        Ok(Lease::lasting(TOKEN))
+    }
+
+    async fn release(&self, credential: &str, _: &Lease) -> Result<Release, VaultError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("release {credential}"));
+        Ok(Release::Revoked)
     }
 }
 
@@ -133,7 +148,12 @@ fn seed(scratch: &Path, source: &Path) -> PathBuf {
     server
 }
 
-async fn repair(server: &Arc<GitServer>, records: &Path, source: &Path) -> RunReport {
+async fn repair(
+    vault: &Arc<PlantedVault>,
+    server: &Arc<GitServer>,
+    records: &Path,
+    source: &Path,
+) -> RunReport {
     let root = harness_root();
     let config = Config::load(&root.join("policies/default.toml")).unwrap();
     let driver = LocalDriver::new(&config.isolation, Wall::MicroVm);
@@ -166,7 +186,7 @@ async fn repair(server: &Arc<GitServer>, records: &Path, source: &Path) -> RunRe
     let backends = Backends {
         drivers: vec![&driver as &dyn IsolationDriver],
         planner: &mut planner,
-        vault: Arc::new(PlantedVault),
+        vault: Arc::clone(vault) as Arc<dyn Vault>,
         upstream: Arc::clone(server) as Arc<dyn Upstream>,
     };
     execute(&plan, backends, pending()).await.unwrap()
@@ -185,7 +205,8 @@ async fn a_checked_patch_becomes_one_new_branch_and_the_key_stays_outside() {
     let main = git(&repository, &["rev-parse", "main"]);
     let records = scratch.path().join("runs");
 
-    let report = repair(&server, &records, &source).await;
+    let vault = Arc::new(PlantedVault::default());
+    let report = repair(&vault, &server, &records, &source).await;
     let log = |name: &str| std::fs::read_to_string(report.directory.join(name)).unwrap();
     assert!(
         matches!(report.publication, Some(Publication::Pushed { .. })),
@@ -216,9 +237,14 @@ async fn a_checked_patch_becomes_one_new_branch_and_the_key_stays_outside() {
         assert!(!text.contains(TOKEN) && !text.contains(encoded));
     }
     assert!(log("publish.host.jsonl").contains("branch_published"));
+    assert!(log("publish.host.jsonl").contains("credential_released"));
+    assert_eq!(
+        *vault.calls.lock().unwrap(),
+        ["lease team/sdk", "release cred_git_rw"]
+    );
 
     let tip = git(&repository, &["rev-parse", "fix/cents"]);
-    let again = repair(&server, &records, &source).await;
+    let again = repair(&vault, &server, &records, &source).await;
     assert!(matches!(
         again.publication,
         Some(Publication::Failed { .. })

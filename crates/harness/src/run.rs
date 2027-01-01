@@ -12,7 +12,7 @@ use forkbox_core::identity::{OperatorId, RunId, RunIdentity, TenantId};
 use forkbox_core::isolation::{IsolationTier, Trust};
 use forkbox_core::secrets::SecretScanner;
 use forkbox_core::telemetry::Telemetry;
-use forkbox_egress::{Broker, EgressError, EgressSession, Upstream, Vault};
+use forkbox_egress::{Broker, EgressError, EgressSession, Leases, Upstream, Vault};
 use forkbox_policy::{IsolationDenial, IsolationPolicy, IsolationRequest, PatchPolicy, PolicyGate};
 use forkbox_sandbox::{ChannelKind, Exported, IsolationDriver, Sandbox, SandboxError};
 use thiserror::Error;
@@ -131,6 +131,9 @@ pub async fn execute(
     let driver = place(&backends.drivers, isolation.required_tier).await?;
     let host = |error: String| RunError::Host(error);
     let scanner = SecretScanner::new().map_err(|error| host(error.to_string()))?;
+    for secret in backends.vault.standing_secrets() {
+        scanner.learn(&secret);
+    }
     let artifacts = ArtifactGate::new(
         plan.config.artifact.clone(),
         &plan.patches,
@@ -164,7 +167,11 @@ pub async fn execute(
         guest_log,
         broker: Arc::new(Broker::new(
             plan.config.egress.clone(),
-            Arc::clone(&backends.vault),
+            Leases::new(
+                Arc::clone(&backends.vault),
+                scanner.clone(),
+                telemetry.clone(),
+            ),
             Arc::clone(&backends.upstream),
             telemetry.clone(),
         )),

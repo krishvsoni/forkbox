@@ -644,8 +644,10 @@ dependencies = [
 name = "forkbox-core"
 version = "0.1.0"
 dependencies = [
+ "memchr",
  "rand 0.9.5",
  "regex",
+ "secrecy",
  "serde",
  "serde_json",
  "tempfile",
@@ -667,8 +669,10 @@ dependencies = [
  "rand 0.9.5",
  "rcgen",
  "reqwest 0.12.28",
+ "ring",
  "secrecy",
  "serde",
+ "serde_json",
  "subtle",
  "tempfile",
  "thiserror",

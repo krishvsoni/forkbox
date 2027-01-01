@@ -31,6 +31,7 @@ pub enum EgressError {
 
 pub struct EgressSession {
     capability: Arc<Capability>,
+    broker: Arc<Broker>,
     task: JoinHandle<()>,
 }
 
@@ -63,7 +64,7 @@ impl EgressSession {
         }
         let gateway = Arc::new(Gateway {
             authority,
-            broker,
+            broker: Arc::clone(&broker),
             capability: Arc::clone(&capability),
             telemetry,
         });
@@ -71,13 +72,18 @@ impl EgressSession {
             let (replies, outbox) = mpsc::channel(MAX_IN_FLIGHT);
             tokio::join!(receive(reader, gateway, replies), deliver(writer, outbox));
         });
-        Ok(Self { capability, task })
+        Ok(Self {
+            capability,
+            broker,
+            task,
+        })
     }
 
     pub async fn seal(self) {
         self.capability.revoke();
         self.task.abort();
         let _ = self.task.await;
+        self.broker.release().await;
     }
 }
 

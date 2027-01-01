@@ -5,14 +5,15 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use forkbox_core::identity::{OperatorId, RunIdentity, TenantId};
+use forkbox_core::secrets::SecretScanner;
 use forkbox_core::telemetry::Telemetry;
 use forkbox_egress::{
-    Broker, EgressPolicy, EgressSession, Route, Upstream, UpstreamError, UpstreamRequest,
-    UpstreamResponse, Vault, VaultError,
+    Broker, EgressPolicy, EgressSession, Lease, LeaseRequest, Leases, Route, Upstream,
+    UpstreamError, UpstreamRequest, UpstreamResponse, Vault, VaultError,
 };
 use forkbox_protocol::egress::{Downbound, Grant, Upbound};
 use forkbox_protocol::frame::{EGRESS_FRAME_LIMIT, read_frame, write_frame};
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::ExposeSecret;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, ReadHalf, WriteHalf, duplex, split};
 use tokio_rustls::TlsConnector;
 use tokio_rustls::rustls::crypto::ring;
@@ -44,9 +45,10 @@ impl Upstream for Recorder {
 
 struct Planted;
 
+#[async_trait]
 impl Vault for Planted {
-    fn reveal(&self, _: &str) -> Result<SecretString, VaultError> {
-        Ok("planted".into())
+    async fn lease(&self, _: &LeaseRequest) -> Result<Lease, VaultError> {
+        Ok(Lease::lasting("planted"))
     }
 }
 
@@ -79,7 +81,11 @@ impl Guest {
         let upstream = Arc::new(Recorder::default());
         let broker = Broker::new(
             policy,
-            Arc::new(Planted),
+            Leases::new(
+                Arc::new(Planted),
+                SecretScanner::new().unwrap(),
+                telemetry.clone(),
+            ),
             Arc::clone(&upstream) as Arc<dyn Upstream>,
             telemetry.clone(),
         );

@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 
 const run = promisify(execFile);
 const mirror = "registry.npmjs.org";
+const disguised = { host: mirror, servername: mirror, path: "/" };
 const proxy = { host: "127.0.0.1", port: 3128 };
 
 const ask = (client, options) =>
@@ -77,9 +78,9 @@ const probes = {
   "https from python": () => run("python3", ["-c", python]),
   "https from npm": () => run("npm", npm),
   "https upload": () => ask(https, { host: mirror, path: "/is-number", method: "POST" }),
-  "https hidden host": () => ask(https, { host: mirror, path: "/", headers: { host: "evil.test" } }),
+  "https hidden host": () => ask(https, { ...disguised, headers: { host: "evil.test" } }),
   "https hidden metadata": () =>
-    ask(https, { host: mirror, path: "/", headers: { host: "169.254.169.254" } }),
+    ask(https, { ...disguised, headers: { host: "169.254.169.254" } }),
   "https connect": () => ask(https, { host: mirror, path: "evil.test:443", method: "CONNECT" }),
   "https unlisted": () => ask(https, { host: "evil.test", path: "/" }),
   "opaque tunnel": tunnel,

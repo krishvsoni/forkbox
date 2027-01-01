@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use forkbox_artifact::{ArtifactPolicy, Deliverable};
-use forkbox_egress::EgressPolicy;
+use forkbox_egress::{EgressPolicy, Source};
 use forkbox_policy::{CommandPolicy, CommandProposal, CommandRule};
 use forkbox_sandbox::{LocalSettings, ResourceLimits};
 use serde::Deserialize;
@@ -35,7 +35,7 @@ pub struct Config {
     #[serde(default)]
     pub egress: EgressPolicy,
     #[serde(default)]
-    pub credentials: BTreeMap<String, String>,
+    pub credentials: BTreeMap<String, Source>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

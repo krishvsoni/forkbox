@@ -35,6 +35,10 @@ fn assert_one_way_out(trust: &str) {
         let blocked = PROBES - if online { ALLOWED.len() } else { 0 };
         assert_eq!(pass.matches(": blocked").count(), blocked, "{pass}");
     }
+    for held in ["https hidden host", "https hidden metadata"] {
+        let refused = format!("{held}: blocked (status 403)");
+        assert!(passes[0].contains(&refused), "{}", passes[0]);
+    }
     for reason in [
         "destination is not on the allowlist",
         "CONNECT tunnels are not allowed",
