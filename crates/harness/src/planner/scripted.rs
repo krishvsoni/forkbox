@@ -21,6 +21,10 @@ impl ScriptedPlanner {
 
 #[async_trait]
 impl Planner for ScriptedPlanner {
+    fn model(&self) -> &str {
+        "script"
+    }
+
     async fn next(&mut self, _: Vec<Observation>) -> Result<Vec<ProposedCall>, PlannerError> {
         let turn = self.turns.pop_front().unwrap_or_default();
         let calls = turn.into_iter().map(|proposal| {

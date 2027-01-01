@@ -79,6 +79,10 @@ impl Cgroup {
         Ok(())
     }
 
+    pub(crate) fn events(&self, file: &str) -> String {
+        fs::read_to_string(self.path.join(file)).unwrap_or_default()
+    }
+
     pub(crate) fn exists(&self) -> bool {
         self.path.exists()
     }

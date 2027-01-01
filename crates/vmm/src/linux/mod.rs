@@ -8,11 +8,13 @@ mod ledger;
 mod machine;
 mod mounts;
 mod privileges;
+mod reaper_log;
 mod shape;
 mod snapshots;
 mod supervise;
 mod teardown;
 mod user_kernel;
+mod witness;
 
 use std::path::PathBuf;
 use std::process::{Child, ExitCode, Stdio};
@@ -104,6 +106,7 @@ enum Command {
         shape: Shape,
     },
     Sweep,
+    Health,
     Run {
         wall: Wall,
         role: Role,
@@ -161,9 +164,9 @@ fn dispatch(cli: Cli) -> anyhow::Result<()> {
             Wall::MicroVm => machine::check(&layout),
         };
     }
-    if let Command::Sweep = cli.command {
+    if let Command::Sweep | Command::Health = cli.command {
         let layout = Layout::new(cli.root, String::new());
-        return supervised(&layout, &Command::Sweep);
+        return supervised(&layout, &cli.command);
     }
     let layout = Layout::new(cli.root, cli.id.context("--id is required")?);
     let mut command = cli.command;
@@ -194,7 +197,7 @@ fn dispatch(cli: Cli) -> anyhow::Result<()> {
 }
 
 #[allow(deprecated)]
-pub(crate) fn leave_host(input: Stdio) -> anyhow::Result<Child> {
+pub(crate) fn leave_host(input: Stdio, output: Stdio) -> anyhow::Result<Child> {
     rustix::thread::unshare(
         UnshareFlags::NEWNS
             | UnshareFlags::NEWPID
@@ -214,6 +217,7 @@ pub(crate) fn leave_host(input: Stdio) -> anyhow::Result<Child> {
     std::process::Command::new(std::env::current_exe()?)
         .args(arguments)
         .stdin(input)
+        .stdout(output)
         .spawn()
         .context("cannot start the sandbox")
 }
@@ -226,6 +230,7 @@ fn supervised(layout: &Layout, command: &Command) -> anyhow::Result<()> {
             Command::Connect { role, port } => bridge::stdio(&layout.socket(*role), *port).await,
             Command::Hold { shape } => guard::hold(layout, shape).await,
             Command::Sweep => guard::sweep_all(layout).await,
+            Command::Health => guard::health(layout),
             Command::Destroy => guard::destroy_now(layout).await,
             Command::Check { .. } | Command::Machine { .. } | Command::Contained { .. } => Ok(()),
         }

@@ -1,21 +1,26 @@
 mod claude;
+mod responses;
 mod scripted;
+mod settings;
+mod tools;
 
 use async_trait::async_trait;
 use forkbox_policy::Proposal;
 use thiserror::Error;
 
 pub use claude::ClaudePlanner;
+pub use responses::ResponsesPlanner;
 pub use scripted::ScriptedPlanner;
+pub use settings::{Effort, ModelError, ModelSettings, Provider};
 
 use crate::config::Workflow;
 use crate::skills::SkillLibrary;
 
 #[derive(Debug, Error)]
 pub enum PlannerError {
-    #[error("Claude API call failed: {0}")]
+    #[error("model API call failed: {0}")]
     Api(String),
-    #[error("Claude stopped before finishing the turn: {0}")]
+    #[error("the model stopped before finishing the turn: {0}")]
     Stopped(String),
     #[error("plan is invalid: {0}")]
     Script(#[from] serde_json::Error),
@@ -36,6 +41,8 @@ pub struct Observation {
 
 #[async_trait]
 pub trait Planner: Send {
+    fn model(&self) -> &str;
+
     async fn next(
         &mut self,
         observations: Vec<Observation>,

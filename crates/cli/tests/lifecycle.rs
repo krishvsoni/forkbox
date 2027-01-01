@@ -86,6 +86,18 @@ impl Lab {
         Running { command, sandbox }
     }
 
+    fn machine_count(&self, name: &str, state: &str) -> u64 {
+        let output = self
+            .forkbox()
+            .args(["report", "--format", "prometheus", "--records"])
+            .arg(self.scratch.path().join(name))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", text(&output));
+        let before = format!("forkbox_sandboxes{{state=\"{state}\"}} ");
+        field(&text(&output), &before, "\n").parse().unwrap()
+    }
+
     fn sweep(&self) -> String {
         let output = self.forkbox().arg("sweep").output().unwrap();
         assert!(output.status.success(), "{}", text(&output));
@@ -204,6 +216,9 @@ fn a_share_is_only_freed_after_an_orphan_is_really_gone() {
     let lab = Lab::new();
     let mut run = lab.start_endless("orphan");
     let sandbox = run.sandbox.clone();
+    let removed = lab.machine_count("orphan", "removed_by_guard");
+    let stuck_before = lab.machine_count("orphan", "stuck");
+    assert!(lab.machine_count("orphan", "running") >= 1);
     assert!(!lab.sweep().contains(&sandbox), "a live sandbox was swept");
 
     let stuck = format!("/run/forkbox/sandboxes/{sandbox}/stuck");
@@ -216,10 +231,14 @@ fn a_share_is_only_freed_after_an_orphan_is_really_gone() {
     assert!(!lab.sweep().contains(&sandbox));
     let left = traces(&sandbox);
     assert!(left.contains("ledger/"), "freed too early: {left}");
+    assert_eq!(lab.machine_count("orphan", "abandoned"), 1);
+    assert!(lab.machine_count("orphan", "stuck") > stuck_before);
 
     host(&format!("umount {stuck}"));
     assert!(lab.sweep().contains(&format!("removed {sandbox}")));
     assert_eq!(traces(&sandbox), "");
+    assert_eq!(lab.machine_count("orphan", "abandoned"), 0);
+    assert_eq!(lab.machine_count("orphan", "removed_by_guard"), removed + 1);
 }
 
 #[test]

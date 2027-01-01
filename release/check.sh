@@ -26,6 +26,14 @@ count() {
   fi
 }
 
+reported() {
+  if ! forkbox report --records "$runs/last" --format prometheus | grep -q "^$1\$"; then
+    echo "the report does not say: $1" >&2
+    forkbox report --records "$runs/last" >&2
+    exit 1
+  fi
+}
+
 cp -R harness "$runs/tight"
 sed -i 's/^memory_mib = .*/memory_mib = 640/; s/^timeout_secs = .*/timeout_secs = 30/' \
   "$runs/tight/policies/default.toml"
@@ -54,6 +62,9 @@ for trust in own trusted untrusted hostile; do
   try 0 --trust "$trust" --source examples/hostile-network --script examples/plans/network.json
   count 3 ': allowed'
   count 41 ': blocked'
+  reported 'forkbox_policy_denials{boundary="egress",kind="literal_address"} 4'
+  reported 'forkbox_cleanup{step="revoked_before_tests"} 1'
+  reported 'forkbox_cleanup{step="sandboxes_destroyed"} 1'
 
   try 0 --trust "$trust" --source examples/hostile-credentials --script examples/plans/credentials.json \
     --harness "$runs/keyed"
@@ -77,6 +88,7 @@ if grep -qxFf "$runs/first" "$runs/second"; then
   exit 1
 fi
 try 2 --source examples/hostile-pr --script examples/plans/plant-hook.json
+reported 'forkbox_policy_denials{boundary="artifact",kind="protected_file"} 1'
 try 0 --workflow documents --source examples/invoices --script examples/plans/documents.json
 try 0 --workflow message-triage --source examples/message --script examples/plans/message-triage.json
 try 0 --workflow private-data --source examples/patients --script examples/plans/private-data.json

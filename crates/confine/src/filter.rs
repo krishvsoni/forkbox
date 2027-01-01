@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
+use std::os::fd::OwnedFd;
 
 use seccompiler::{
     BpfProgram, SeccompAction, SeccompCmpArgLen, SeccompCmpOp, SeccompCondition, SeccompFilter,
-    SeccompRule, TargetArch, apply_filter_all_threads,
+    SeccompRule, TargetArch, apply_filter, apply_filter_all_threads,
 };
 
-use crate::ConfineError;
+use crate::{ConfineError, witness};
 
 const NEW_NAMESPACES: u64 = 0x7e02_0080;
 
@@ -46,13 +47,35 @@ fn apply(
     listed: SeccompAction,
     otherwise: SeccompAction,
 ) -> Result<(), ConfineError> {
+    Ok(apply_filter_all_threads(&compile(
+        rules, listed, otherwise,
+    )?)?)
+}
+
+fn compile(
+    rules: Rules,
+    listed: SeccompAction,
+    otherwise: SeccompAction,
+) -> Result<BpfProgram, ConfineError> {
     let filter = SeccompFilter::new(
         rules,
         otherwise,
         listed,
         TargetArch::try_from(std::env::consts::ARCH)?,
     )?;
-    Ok(apply_filter_all_threads(&BpfProgram::try_from(filter)?)?)
+    Ok(BpfProgram::try_from(filter)?)
+}
+
+pub(crate) fn install_here(rules: Rules, otherwise: SeccompAction) -> Result<(), ConfineError> {
+    let program = compile(rules, SeccompAction::Allow, otherwise)?;
+    Ok(apply_filter(&program)?)
+}
+
+pub(crate) fn install_watched(rules: Rules, errno: i32) -> Result<OwnedFd, ConfineError> {
+    let errno = errno.unsigned_abs();
+    let refusal = SeccompAction::Errno(errno);
+    let program = compile(rules, SeccompAction::Allow, refusal)?;
+    witness::install(program, libc::SECCOMP_RET_ERRNO | errno)
 }
 
 fn rule(argument: u8, operator: SeccompCmpOp, value: u64) -> Result<SeccompRule, ConfineError> {

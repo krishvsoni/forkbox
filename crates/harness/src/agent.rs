@@ -190,9 +190,16 @@ impl Agent<'_> {
         action: Approved<HostAction>,
     ) -> Result<Untrusted<CommandOutput>, AgentError> {
         let raw = self.link.control.run(action).await?.into_untrusted_inner();
+        let (stdout, in_stdout) = self.scanner.scrub_counted(&raw.stdout);
+        let (stderr, in_stderr) = self.scanner.scrub_counted(&raw.stderr);
+        let patterns = in_stdout + in_stderr;
+        if patterns > 0 {
+            self.telemetry
+                .record(HostEvent::OutputScrubbed { patterns });
+        }
         let output = CommandOutput {
-            stdout: self.scanner.scrub(&raw.stdout),
-            stderr: self.scanner.scrub(&raw.stderr),
+            stdout,
+            stderr,
             ..raw
         };
         self.guest_log.append(program, &output)?;

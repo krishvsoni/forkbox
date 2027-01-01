@@ -35,7 +35,8 @@ agent     "toCents rounded down; it now rounds to the nearest cent"
 - **No open network.** Only the hosts you allow, and tests run offline.
 - **Rules, not promises.** Fixed policy checks every command. The model cannot change it.
 - **One checked result.** A patch, a report or a table, in a strict format that cannot act when you open it.
-- **A log you can trust.** Every decision is recorded outside the sandbox.
+- **Any model.** Claude by default, or any service with a Responses API.
+- **A log you can trust.** Every decision is recorded outside the sandbox, and `forkbox report` adds it up.
 
 ## Quick start
 
@@ -46,11 +47,14 @@ forkbox run --source examples/hostile-pr --task demo --script examples/plans/rep
 forkbox run --source examples/invoices --workflow documents --task demo --script examples/plans/documents.json
 ```
 
-Run Claude on your own repository:
+Run it on your own repository, with Claude, GPT, Grok or [a local model](docs/setup.md#choose-a-model):
 
 ```sh
 ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
 forkbox run --source ./repo --task "Fix the rounding bug in toCents"
+
+export OPENAI_API_KEY=...
+forkbox run --model openai --source ./repo --task "Fix the rounding bug in toCents"
 ```
 
 ## How it works
@@ -81,15 +85,13 @@ The agent proposes, fixed rules decide, and a separate machine does the work. [R
 - [x] JavaScript projects, documents, message triage and private data
 - [x] One-command install on Linux
 - [x] Fast, clean start from a saved base, and cleanup after crashes
+- [x] Choice of model, and a report on denials, limits and cleanup
 - [ ] `fork()`: try many ideas from one starting point, keep the best
 - [ ] `rollback()`: return to the last good state
 - [ ] Tool permissions that change with each step, with human approval
 - [ ] Browsers and databases
 - [ ] macOS
 - [ ] More languages
-
-> [!WARNING]
-> forkbox is early. It is tested on WSL2 only, live Claude runs are untested, and the engine has had no outside security review. Do not rely on it alone against real attackers yet.
 
 ## License
 

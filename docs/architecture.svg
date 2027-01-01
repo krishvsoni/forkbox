@@ -12,7 +12,7 @@
 <text x="54" y="180" font-size="13" fill="#5b6372" font-weight="400" text-anchor="start">A repository and a task</text>
 <rect x="40" y="232" width="308" height="82" rx="8" fill="#fdf6ea" stroke="#a8660c" stroke-width="1.5"/>
 <text x="54" y="257" font-size="15" fill="#a8660c" font-weight="600" text-anchor="start">Agent loop</text>
-<text x="54" y="278" font-size="13" fill="#5b6372" font-weight="400" text-anchor="start">Claude, guided by skills.</text>
+<text x="54" y="278" font-size="13" fill="#5b6372" font-weight="400" text-anchor="start">A model, guided by skills.</text>
 <text x="54" y="296" font-size="13" fill="#5b6372" font-weight="400" text-anchor="start">It can only propose an action.</text>
 <rect x="40" y="362" width="308" height="82" rx="8" fill="#f6f7f9" stroke="#1f2430" stroke-width="2.5"/>
 <text x="54" y="387" font-size="15" fill="#1f2430" font-weight="600" text-anchor="start">Policy gate</text>

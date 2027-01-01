@@ -118,6 +118,36 @@ Each key covers the one repository you publish to, can only read and write its c
 
 Keep the key file outside the folder you pass to `--source`. `host.jsonl` records each key by name when it is leased and released. `"revoked":false` means forkbox forgot the key but the key still works. `credential_not_revoked` means the service did not confirm, so revoke it by hand or wait for it to expire. If forkbox itself is killed, the key also lives until it expires.
 
+## Choose a model
+
+Claude drives the agent by default. Pick another provider, or another model, for one run:
+
+```sh
+export OPENAI_API_KEY=...
+forkbox run --model openai --source ./repo --task "Fix the rounding bug in toCents"
+
+export XAI_API_KEY=...
+forkbox run --model xai:grok-4.7 --source ./repo --task "Fix the rounding bug in toCents"
+
+forkbox run --model anthropic:claude-sonnet-5-6 --source ./repo --task "Fix the rounding bug in toCents"
+```
+
+Providers live in `harness/policies/default.toml`. `use` sets the default. Any service with a Responses API can be added, including a model on your own machine:
+
+```toml
+[model]
+use = "local"
+
+[model.providers.local]
+api = "openai_responses"
+url = "http://localhost:11434/v1"
+model = "your-model"
+```
+
+`key` names the variable that holds the key. Leave it out if the service needs none. `effort` is `low`, `medium`, `high` or `xhigh`; leave it out for models that do not reason. Plain `http` works only for this machine.
+
+The provider receives the task and everything the sandbox prints. Pick one you may share that data with.
+
 ## Publish a branch
 
 forkbox can push an accepted patch to a new branch, ready for a pull request:
@@ -149,5 +179,15 @@ Each run writes `runs/<run_id>/`:
 | `guest.untrusted.jsonl` | What the sandbox printed. A debugging aid |
 | `publish.host.jsonl`, `publish.guest.untrusted.jsonl` | The same two logs for the publishing sandbox, if you used `--publish` |
 | `patch.untrusted.diff`, `report.untrusted.md` or `table.untrusted.csv` | The result, present only if it passed the artifact gate |
+
+Add it all up, or look at one run step by step:
+
+```sh
+forkbox report --records runs
+forkbox report --records runs --run run_0123456789abcdef
+forkbox report --records runs --format prometheus
+```
+
+`--format json` gives the same numbers to a script. A denial means a rule held, not that someone attacked. [What the numbers mean](architecture.md#what-the-host-sees)
 
 Exit codes: `0` result accepted, checks passed and the branch pushed if you asked for one, `2` run finished but one of those did not happen, `1` the run failed.

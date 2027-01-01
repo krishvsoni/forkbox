@@ -23,12 +23,11 @@ use rustix::process::{Resource, Rlimit, WaitOptions, setrlimit, wait};
 use rustix::thread::set_no_new_privs;
 use vsock::{VMADDR_CID_ANY, VMADDR_CID_HOST, VsockListener, VsockStream};
 
-use super::{GuestError, WORKSPACE, agent, container, renewal};
+use super::{AGENT_CGROUP, GuestError, WORKSPACE, agent, container, renewal};
 
 const SAFE: MountFlags = MountFlags::NOSUID.union(MountFlags::NODEV);
 const AGENT_USER: u32 = 10001;
 const CGROUP: &str = "/cgroup";
-const AGENT_CGROUP: &str = "/cgroup/agent";
 const TMP_INODES: u32 = 65536;
 const DEVICES: [&str; 5] = ["null", "zero", "full", "random", "urandom"];
 const DEVICE_LINKS: [(&str, &str); 4] = [

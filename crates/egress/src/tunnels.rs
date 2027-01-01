@@ -29,6 +29,7 @@ impl Gateway {
         let redeemed = self.capability.redeem(token, sequence);
         if let Err(error) = &redeemed {
             self.telemetry.record(HostEvent::CapabilityDenied {
+                kind: error.kind(),
                 reason: error.to_string(),
             });
         }

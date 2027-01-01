@@ -9,7 +9,7 @@ use forkbox_egress::{
     Lease, LeaseRequest, Upstream, UpstreamError, UpstreamRequest, UpstreamResponse, Vault,
     VaultError,
 };
-use forkbox_protocol::control::{self, Call, CommandOutput, Hello, Outcome, RunCmd};
+use forkbox_protocol::control::{self, Call, CommandOutput, Hello, LimitSignals, Outcome, RunCmd};
 use forkbox_protocol::egress::{Downbound, Grant, Upbound};
 use forkbox_protocol::frame::{CONTROL_FRAME_LIMIT, EGRESS_FRAME_LIMIT, read_frame, write_frame};
 use forkbox_sandbox::{
@@ -28,6 +28,7 @@ pub struct FakeDriver {
     pub calls: Arc<Mutex<Vec<String>>>,
     pub leaks: bool,
     pub usable: bool,
+    pub signals: LimitSignals,
 }
 
 struct FakeSandbox {
@@ -48,6 +49,7 @@ impl FakeDriver {
             calls: Arc::default(),
             leaks: false,
             usable: true,
+            signals: LimitSignals::default(),
         }
     }
 
@@ -115,9 +117,9 @@ impl Sandbox for FakeSandbox {
         })
     }
 
-    async fn stop(&mut self) -> Result<(), SandboxError> {
+    async fn stop(&mut self) -> Result<LimitSignals, SandboxError> {
         self.driver.note("stop");
-        Ok(())
+        Ok(self.driver.signals)
     }
 
     async fn export(&mut self, _: &str, _: u64) -> Result<Exported, SandboxError> {

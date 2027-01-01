@@ -1,4 +1,5 @@
 mod options;
+mod report;
 mod tiers;
 
 use std::process::ExitCode;
@@ -9,8 +10,8 @@ use clap::Parser;
 use forkbox_core::identity::{OperatorId, TenantId};
 use forkbox_egress::{HttpsUpstream, Keyring, Source};
 use forkbox_harness::{
-    Backends, Briefing, ClaudePlanner, Config, GIT_CREDENTIAL, Planner, Publication, PublishTarget,
-    RunPlan, RunReport, ScriptedPlanner, SkillLibrary, Verdict, Workflow, execute,
+    Backends, Briefing, Config, GIT_CREDENTIAL, Planner, Publication, PublishTarget, RunPlan,
+    RunReport, ScriptedPlanner, SkillLibrary, Verdict, Workflow, execute,
 };
 use forkbox_policy::{IsolationPolicy, PatchPolicy};
 use forkbox_sandbox::{IsolationDriver, LocalDriver, LocalSettings, Wall};
@@ -27,6 +28,7 @@ async fn main() -> ExitCode {
         Command::Run(options) => *options,
         Command::Tiers(options) => return finish(tiers::show(&options).await),
         Command::Sweep(options) => return finish(tiers::sweep(&options).await),
+        Command::Report(options) => return finish(report::show(&options).await),
     };
     match run(options).await {
         Ok(report) => {
@@ -89,7 +91,10 @@ async fn run(options: RunOptions) -> anyhow::Result<RunReport> {
         }
         None => {
             let briefing = Briefing::compose(&workflow, &skills, &options.task);
-            Box::new(ClaudePlanner::from_env(briefing)?)
+            let variable = |name: &str| std::env::var(name).ok();
+            config
+                .model
+                .planner(options.model.as_deref(), variable, briefing)?
         }
     };
     let plan = RunPlan {

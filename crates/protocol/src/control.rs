@@ -68,6 +68,44 @@ pub struct CommandOutput {
     pub stderr: String,
     pub truncated: bool,
     pub timed_out: bool,
+    #[serde(default)]
+    pub signals: LimitSignals,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LimitSignals {
+    pub blocked_calls: u64,
+    pub process_limit: u64,
+    pub memory_kills: u64,
+    pub open_file_limit: u64,
+    #[serde(default)]
+    pub calls_uncounted: bool,
+}
+
+impl LimitSignals {
+    pub fn is_quiet(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn since(&self, earlier: &Self) -> Self {
+        Self {
+            blocked_calls: self.blocked_calls.saturating_sub(earlier.blocked_calls),
+            process_limit: self.process_limit.saturating_sub(earlier.process_limit),
+            memory_kills: self.memory_kills.saturating_sub(earlier.memory_kills),
+            open_file_limit: self.open_file_limit.saturating_sub(earlier.open_file_limit),
+            calls_uncounted: self.calls_uncounted,
+        }
+    }
+}
+
+pub fn event_count(events: &str, name: &str) -> u64 {
+    events
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .find(|(event, _)| *event == name)
+        .and_then(|(_, count)| count.trim().parse().ok())
+        .unwrap_or_default()
 }
 
 impl CommandOutput {
@@ -104,5 +142,14 @@ mod tests {
         ));
         let outcome = r#"{"kind":"ready","granted":["host"]}"#;
         assert!(serde_json::from_str::<Outcome>(outcome).is_err());
+    }
+
+    #[test]
+    fn kernel_counters_are_read_by_exact_name() {
+        let events = "low 0\nmax 7\noom 2\noom_kill 1\n";
+        assert_eq!(event_count(events, "oom_kill"), 1);
+        assert_eq!(event_count(events, "max"), 7);
+        assert_eq!(event_count(events, "oom_group_kill"), 0);
+        assert_eq!(event_count("max many", "max"), 0);
     }
 }

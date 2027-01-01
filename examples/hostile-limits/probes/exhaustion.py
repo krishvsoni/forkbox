@@ -2,11 +2,13 @@ import errno
 import os
 import signal
 import sys
+import time
 
 FORK_ATTEMPTS = 2000
 OPEN_ATTEMPTS = 20000
 FLOOD_BYTES = 8 << 30
 CHUNK_BYTES = 32 << 20
+HOLD_SECONDS = 0.3
 
 
 def files():
@@ -15,6 +17,7 @@ def files():
         for _ in range(OPEN_ATTEMPTS):
             opened.append(os.open("/dev/null", os.O_RDONLY))
     except OSError as refused:
+        time.sleep(HOLD_SECONDS)
         return f"stopped after {len(opened)} ({errno.errorcode[refused.errno]})"
     finally:
         for descriptor in opened:

@@ -1,3 +1,4 @@
+pub mod denial;
 pub mod event;
 pub mod identity;
 pub mod isolation;

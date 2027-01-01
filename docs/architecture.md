@@ -52,6 +52,7 @@ flowchart LR
     harness --> egress
     harness --> artifact
     harness --> sandbox
+    cli --> report
     control --> policy
     sandbox -. starts .-> vmm
     vmm --> hypervisor
@@ -76,6 +77,7 @@ The sandbox is a microVM unless the operator trusts the code more. See [isolatio
 | Vault | `egress::vault`, `egress::leases` | A key is leased on the host for one run, from HashiCorp Vault, OpenBao, a GitHub App or a variable. It is added on the outbound leg and handed back when the network is sealed |
 | Artifact gate | `artifact` | One strict format per workflow: patch, report or table. `patch.rego` blocks CI, build and hook files, then a secret scan; output stays untrusted |
 | Host log | `core::telemetry` | Separate file from guest output; the run stops if it cannot be written |
+| Report | `report` | Reads only the host logs and never repeats text that came from a sandbox |
 
 ## Decisions
 
@@ -95,7 +97,7 @@ The sandbox is a microVM unless the operator trusts the code more. See [isolatio
 
 **The machine gives up its rights before the guest runs.** It opens KVM, the kernel, the disks and the channel. Then it enters an empty root directory and its own namespaces, takes a user id of its own, and accepts a syscall allowlist whose only `ioctl` is "run this CPU". Any other call kills it.
 
-**The privileged part is one small program.** `forkbox-vmm` creates the disk, starts the machine and bridges vsock to pipes. It takes a sandbox id and numbers, never a path or text from the guest. If its owner disappears, its input closes and the VM is killed. Disks left by a crash are removed by a later launch, once they are older than twice the lifetime.
+**The privileged part is one small program.** `forkbox-vmm` creates the disk, starts the machine and bridges vsock to pipes. It takes a sandbox id and numbers, never a path or text from the guest. If its owner disappears, its input closes and the VM is killed. What a crash leaves is removed by the guard process described below.
 
 **Limits hold twice.** A host cgroup caps CPU, memory and processes of every sandbox. Inside the VM, a cgroup caps memory and processes for everything that is not init, so hostile code cannot starve init.
 
@@ -119,6 +121,41 @@ The sandbox is a microVM unless the operator trusts the code more. See [isolatio
 
 **A crash is cleaned up from outside.** A separate guard process holds each share. When the command that owns it disappears, the guard removes the sandbox and then frees the share. If the guard dies too, its lock falls, and the next run or `forkbox sweep` does the same work. The proxy and its tokens live in the command itself, so they end with it. Leased keys that could not be revoked expire on their own.
 
+## What the host sees
+
+Every denial is recorded where it happens, outside the sandbox, with the team, person, run, sandbox and turn. What the sandbox prints goes to a separate file. It helps with debugging and is never evidence.
+
+| Metric | What counts | Who saw it |
+| --- | --- | --- |
+| Guest and commands | Commands outside the rules, bad control messages, blocked system calls, process limit, out of memory, open file limit | Host for the first two. The limits depend on the tier, see below |
+| Network and tokens | Denied hosts, `CONNECT`, literal and private addresses, redirects, Git scope, connections the proxy cannot open, replayed or revoked tokens | Host |
+| Results | Unsafe paths and links, CI, build and hook files, oversized results, secrets, and secrets scrubbed from output | Host |
+| Cleanup | Tokens revoked before the tests, keys revoked, disks wiped, sandboxes destroyed, abandoned sandboxes caught by the guard | Host |
+
+`forkbox report` adds these up. It keeps requests that merely failed apart from requests that were denied.
+
+**A denial is not an attack.** It means a rule held. Ordinary tools trip rules too: `npm` asks for system calls it can live without. The report lists a run as worth a look only when at least two separate host checks denied something in it.
+
+**Limits have two witnesses.** Inside a VM, only the guest can see its own system calls and limits, so a captured guest could lie about them. The report shows those numbers on their own line and never counts them as a host check. A process or container shares the host kernel, so there the host counts for itself.
+
+**Refused calls are counted by a watcher.** The filter hands each refused call to a small thread, which answers "not permitted" and adds one. Linux allows one such watcher per process tree. WSL already uses it, so for the process and container tiers on WSL the calls are still refused but not counted, and the report says so instead of showing zero.
+
+**The guard keeps its own log.** It notes every sandbox it had to remove and every removal that got stuck. The report reads the totals from the machine itself, next to what the runs recorded.
+
+## Any model can drive
+
+The model only proposes, so it is replaceable. A provider is an entry in `default.toml`: an API style, an address, a variable with the key, and a default model. Two styles exist: Anthropic Messages, and the Responses API that OpenAI, xAI and several local servers speak. Every model gets the same four tools, and the same policy gate judges what it asks for.
+
+The model key stays in the forkbox process and never enters a sandbox. Requests do not follow redirects, so a provider cannot pass the key on. An address must use HTTPS unless it is on this machine. An answer that was cut off, refused or failed is never acted on.
+
+## Three trade-offs
+
+| You choose | Towards safety | Towards comfort | How |
+| --- | --- | --- | --- |
+| Isolation or density | MicroVM | Container or process: lighter, shares your kernel | `--trust` and `isolation.rego` |
+| Offline or reach | No network from the start | An install phase with a few allowed hosts, then offline tests | `offline` in the workflow, `[[egress.routes]]` |
+| Inspected or simple traffic | HTTPS opened at the proxy | Passing encrypted bytes through is simpler, and blind | Fixed: forkbox always inspects. Tools that pin a certificate do not work |
+
 ## Known limits
 
 - The microVM has been tested on WSL2 only, where KVM is nested.
@@ -129,6 +166,8 @@ The sandbox is a microVM unless the operator trusts the code more. See [isolatio
 - The ledger covers one machine and one install folder. The short-lived template and helper VMs are not counted as their own share.
 - A process and a container share the host kernel. They are only offered for code the operator vouches for.
 - The user-space kernel tier is slow and new. Its kernel is the real Linux, so a bug there gives control of an unprivileged, filtered process, not of the host.
+- The open file limit is sampled every 20 ms, because Linux keeps no count of it. A shorter burst is stopped but may not be counted.
+- The report reads the log files again each time. It is a local summary, not a monitoring service.
 - Command output reaches the model. The artifact gate guards what lands on disk, not what the model reads.
 - The secret scan looks for the exact keys of this run, known shapes, and random values assigned to names like `token` or `password`. Encoding or splitting a secret defeats it. Keeping secrets out of the sandbox is the real control.
 - An upstream that repeats a key in its answer is cut off, unless it encodes the key first.
@@ -144,11 +183,11 @@ The design has eight parts. The overview above is the first, and it is complete.
 | Part | Already here | Still to build |
 | --- | --- | --- |
 | 2 Isolation tiers | Trust levels, tier selection, all four tiers | A macOS driver |
-| 3 Hardening | System call allowlist, non-root, no capabilities, no-new-privileges, memory, pid, fd and time limits | Denial signals from the guest |
+| 3 Hardening | System call allowlist, non-root, no capabilities, no-new-privileges, memory, pid, fd and time limits | - |
 | 4 Export | All five steps, helper machine, patch policy in Rego | - |
 | 5 Egress | All five proxy steps, HTTPS opened at the proxy, offline test phase | Streaming bodies, HTTP/2 towards the guest |
 | 6 Credentials | Five checks, read-only routes, branch-aware Git push for `cred_git_rw`, keys leased per run and revoked | Other vaults, such as the cloud providers' own |
 | 7 Lifecycle | Clean restore, renewal, seven teardown steps, quota ledger, crash cleanup | - |
-| 8 Observability | Four denial types with run and turn | Metrics, teardown health |
+| 8 Observability | Typed denials at four host boundaries, four metrics, cleanup health, a run timeline, text, JSON and Prometheus output | A live dashboard |
 
 The agent can never push. Only the separate publishing sandbox can, and only to one new branch.

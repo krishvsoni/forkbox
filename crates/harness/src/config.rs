@@ -9,6 +9,8 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use thiserror::Error;
 
+use crate::planner::ModelSettings;
+
 #[derive(Debug, Error)]
 pub enum ConfigError {
     #[error("cannot read {path}: {source}")]
@@ -29,6 +31,7 @@ pub struct Config {
     pub isolation: LocalSettings,
     pub resources: ResourceLimits,
     pub agent: AgentLimits,
+    pub model: ModelSettings,
     pub source: SourcePolicy,
     pub commands: CommandPolicy,
     pub artifact: ArtifactPolicy,

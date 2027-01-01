@@ -4,6 +4,8 @@ use async_trait::async_trait;
 use forkbox_core::identity::SandboxId;
 use forkbox_core::isolation::IsolationTier;
 use forkbox_core::trust::Untrusted;
+use forkbox_protocol::control::LimitSignals;
+use forkbox_protocol::export::RefusalCause;
 use forkbox_protocol::sandbox::TeardownStep;
 use serde::Deserialize;
 use thiserror::Error;
@@ -61,7 +63,7 @@ pub struct Channel {
 pub enum Exported {
     File(Untrusted<Vec<u8>>),
     Missing,
-    Refused(String),
+    Refused { cause: RefusalCause, reason: String },
 }
 
 #[async_trait]
@@ -83,11 +85,15 @@ pub trait IsolationDriver: Send + Sync {
 pub trait Sandbox: Send + Sync {
     fn origin(&self) -> &str;
 
+    fn orphans_removed(&self) -> usize {
+        0
+    }
+
     async fn import(&self, archive: Vec<u8>) -> Result<(), SandboxError>;
 
     async fn open(&self, kind: ChannelKind) -> Result<Channel, SandboxError>;
 
-    async fn stop(&mut self) -> Result<(), SandboxError>;
+    async fn stop(&mut self) -> Result<LimitSignals, SandboxError>;
 
     async fn export(&mut self, path: &str, max_bytes: u64) -> Result<Exported, SandboxError>;
 

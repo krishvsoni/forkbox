@@ -75,6 +75,35 @@ impl LocalDriver {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Health {
+    pub running: u64,
+    pub abandoned: u64,
+    pub removed: u64,
+    pub stuck: u64,
+}
+
+impl LocalDriver {
+    pub async fn health(&self) -> Result<Health, SandboxError> {
+        const OPERATION: &str = "sandbox health";
+        let args = owned(&["--root", &self.root, "health"]);
+        let answer = self.helper.run(OPERATION, &args, PROBE_DEADLINE).await?;
+        let counts: Result<Vec<u64>, _> = answer.split_whitespace().map(str::parse).collect();
+        match counts.as_deref() {
+            Ok([running, abandoned, removed, stuck]) => Ok(Health {
+                running: *running,
+                abandoned: *abandoned,
+                removed: *removed,
+                stuck: *stuck,
+            }),
+            _ => Err(SandboxError::Backend {
+                operation: OPERATION,
+                detail: "the helper sent an unknown answer".into(),
+            }),
+        }
+    }
+}
+
 #[async_trait]
 impl IsolationDriver for LocalDriver {
     fn tier(&self) -> IsolationTier {

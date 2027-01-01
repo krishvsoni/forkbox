@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use forkbox_core::trust::Untrusted;
-use forkbox_protocol::export::{Reply, Request};
+use forkbox_protocol::export::{RefusalCause, Reply, Request};
 use forkbox_protocol::frame::{EXPORT_FRAME_LIMIT, read_frame, write_frame};
 use forkbox_protocol::sandbox::IMPORT_DONE;
 use tokio::time::timeout;
@@ -41,9 +41,12 @@ pub(crate) async fn request_export(
         Reply::File { content } if content.len() as u64 <= max_bytes => {
             Ok(Exported::File(Untrusted::new(content)))
         }
-        Reply::File { .. } => Ok(Exported::Refused("file is over the size limit".into())),
+        Reply::File { .. } => Ok(Exported::Refused {
+            cause: RefusalCause::TooLarge,
+            reason: "file is over the size limit".into(),
+        }),
         Reply::Missing => Ok(Exported::Missing),
-        Reply::Refused { reason } => Ok(Exported::Refused(reason)),
+        Reply::Refused { cause, reason } => Ok(Exported::Refused { cause, reason }),
         Reply::Ready => Err(export_failure("unexpected reply")),
     }
 }

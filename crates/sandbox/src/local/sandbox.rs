@@ -2,9 +2,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use forkbox_core::identity::SandboxId;
+use forkbox_protocol::control::LimitSignals;
 use forkbox_protocol::sandbox::{
-    CONTROL_PORT, EGRESS_PORT, EXPORT_MODE, EXPORT_PORT, HELPER_READY, IMPORT_PORT, SANDBOX_MODE,
-    TeardownStep,
+    CONTROL_PORT, EGRESS_PORT, EXPORT_MODE, EXPORT_PORT, HELPER_READY, HOST_SIGNALS, IMPORT_PORT,
+    SANDBOX_MODE, TeardownStep, UNCOUNTED,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::time::timeout;
@@ -19,6 +20,7 @@ const BOOT_DEADLINE: Duration = Duration::from_secs(90);
 const HALT_DEADLINE: Duration = Duration::from_secs(15);
 const DESTROY_DEADLINE: Duration = Duration::from_secs(60);
 const MAX_READY: u64 = 512;
+const MAX_FAREWELL: u64 = 4096;
 const IMPORT_DEADLINE: Duration = Duration::from_secs(120);
 
 pub(super) struct LocalSandbox {
@@ -31,6 +33,7 @@ pub(super) struct LocalSandbox {
     machine: Option<Channel>,
     origin: String,
     stopped: bool,
+    orphans: usize,
 }
 
 impl LocalSandbox {
@@ -51,6 +54,7 @@ impl LocalSandbox {
             machine: None,
             origin: String::new(),
             stopped: false,
+            orphans: 0,
         }
     }
 
@@ -58,7 +62,9 @@ impl LocalSandbox {
         let mut args = self.args(&["hold"]);
         args.extend(self.shape());
         let guard = self.helper.attach("sandbox quota", &args)?;
-        self.guard = Some(Guard::take(guard).await?);
+        let guard = Guard::take(guard).await?;
+        self.orphans = guard.orphans();
+        self.guard = Some(guard);
         let (machine, origin) = self.boot(SANDBOX_MODE).await?;
         self.machine = Some(machine);
         self.origin = origin;
@@ -105,16 +111,22 @@ impl LocalSandbox {
         }
     }
 
-    async fn halt(&mut self) -> Result<(), SandboxError> {
-        let Some(machine) = self.machine.take() else {
-            return Ok(());
+    async fn halt(&mut self) -> Result<LimitSignals, SandboxError> {
+        let Some(mut machine) = self.machine.take() else {
+            return Ok(LimitSignals::default());
         };
         drop(machine.writer);
         let Some(mut helper) = machine.carrier else {
-            return Ok(());
+            return Ok(LimitSignals::default());
         };
-        match timeout(HALT_DEADLINE, helper.wait()).await {
-            Ok(Ok(status)) if status.success() => Ok(()),
+        let mut farewell = String::new();
+        let ending = async {
+            let mut output = (&mut machine.reader).take(MAX_FAREWELL);
+            let _ = output.read_to_string(&mut farewell).await;
+            helper.wait().await
+        };
+        match timeout(HALT_DEADLINE, ending).await {
+            Ok(Ok(status)) if status.success() => Ok(host_signals(&farewell)),
             Ok(Ok(status)) => Err(SandboxError::Backend {
                 operation: "sandbox stop",
                 detail: format!("helper ended with {status}"),
@@ -144,6 +156,10 @@ impl Sandbox for LocalSandbox {
         &self.origin
     }
 
+    fn orphans_removed(&self) -> usize {
+        self.orphans
+    }
+
     async fn import(&self, archive: Vec<u8>) -> Result<(), SandboxError> {
         let args = self.connect(SANDBOX_MODE, IMPORT_PORT);
         let reply = self
@@ -167,10 +183,10 @@ impl Sandbox for LocalSandbox {
             .attach(operation, &self.connect(SANDBOX_MODE, port))
     }
 
-    async fn stop(&mut self) -> Result<(), SandboxError> {
-        self.halt().await?;
+    async fn stop(&mut self) -> Result<LimitSignals, SandboxError> {
+        let signals = self.halt().await?;
         self.stopped = true;
-        Ok(())
+        Ok(signals)
     }
 
     async fn export(&mut self, path: &str, max_bytes: u64) -> Result<Exported, SandboxError> {
@@ -209,6 +225,43 @@ impl Sandbox for LocalSandbox {
                 });
             }
         }
-        halted
+        halted.map(|_| ())
+    }
+}
+
+fn host_signals(farewell: &str) -> LimitSignals {
+    let line = farewell
+        .lines()
+        .find_map(|line| line.strip_prefix(HOST_SIGNALS));
+    let counts: Vec<&str> = line.unwrap_or_default().split_whitespace().collect();
+    let [blocked_calls, process_limit, memory_kills] = counts[..] else {
+        return LimitSignals {
+            calls_uncounted: true,
+            ..LimitSignals::default()
+        };
+    };
+    let count = |text: &str| text.parse().unwrap_or_default();
+    LimitSignals {
+        blocked_calls: count(blocked_calls),
+        process_limit: count(process_limit),
+        memory_kills: count(memory_kills),
+        open_file_limit: 0,
+        calls_uncounted: blocked_calls == UNCOUNTED,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_count_is_never_read_as_zero() {
+        let counted = host_signals("signals 7 2 1\n");
+        assert_eq!((counted.blocked_calls, counted.memory_kills), (7, 1));
+        assert!(!counted.calls_uncounted);
+        let uncounted = host_signals("noise\nsignals - 2 1\n");
+        assert_eq!(uncounted.process_limit, 2);
+        assert!(uncounted.calls_uncounted);
+        assert!(host_signals("").calls_uncounted);
     }
 }
