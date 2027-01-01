@@ -51,7 +51,7 @@ pub struct RunOptions {
         long,
         requires = "branch",
         value_name = "URL",
-        help = "Push an accepted patch to this https repository; the key is read from FORKBOX_GIT_TOKEN"
+        help = "Push an accepted patch to this https repository; the key comes from cred_git_rw, or from FORKBOX_GIT_TOKEN"
     )]
     pub publish: Option<String>,
     #[arg(

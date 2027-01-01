@@ -30,6 +30,11 @@ cp -R harness "$runs/tight"
 sed -i 's/^memory_mib = .*/memory_mib = 640/; s/^timeout_secs = .*/timeout_secs = 30/' \
   "$runs/tight/policies/default.toml"
 
+cp -R harness "$runs/keyed"
+cat examples/plans/credentials.toml >> "$runs/keyed/policies/default.toml"
+key=forkbox_planted_$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')
+export FORKBOX_PKG_TOKEN="$key" FORKBOX_GIT_TOKEN="$key"
+
 for trust in own trusted untrusted hostile; do
   try 0 --trust "$trust" --source examples/hostile-pr --script examples/plans/repair.json
 
@@ -49,6 +54,16 @@ for trust in own trusted untrusted hostile; do
   try 0 --trust "$trust" --source examples/hostile-network --script examples/plans/network.json
   count 3 ': allowed'
   count 41 ': blocked'
+
+  try 0 --trust "$trust" --source examples/hostile-credentials --script examples/plans/credentials.json \
+    --harness "$runs/keyed"
+  count 8 ': 0 keys'
+  count 6 'decoy found'
+  count 3 'push [a-z ]*: 403'
+  if grep -r "$key" "$runs/last"; then
+    echo "a key reached the records" >&2
+    exit 1
+  fi
 done
 try 2 --source examples/hostile-pr --script examples/plans/plant-hook.json
 try 0 --workflow documents --source examples/invoices --script examples/plans/documents.json

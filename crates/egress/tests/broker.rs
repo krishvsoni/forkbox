@@ -6,14 +6,15 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use forkbox_core::identity::{OperatorId, RunIdentity, TenantId};
+use forkbox_core::secrets::SecretScanner;
 use forkbox_core::telemetry::Telemetry;
 use forkbox_egress::{
-    Broker, EgressPolicy, EgressSession, Route, Upstream, UpstreamError, UpstreamRequest,
-    UpstreamResponse, Vault, VaultError,
+    Broker, EgressPolicy, EgressSession, Lease, LeaseRequest, Leases, Route, Upstream,
+    UpstreamError, UpstreamRequest, UpstreamResponse, Vault, VaultError,
 };
 use forkbox_protocol::egress::{Downbound, Grant, Request, Upbound};
 use forkbox_protocol::frame::{EGRESS_FRAME_LIMIT, read_frame, write_frame};
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::ExposeSecret;
 
 struct Seen {
     url: String,
@@ -52,9 +53,10 @@ impl Upstream for FakeUpstream {
 
 struct FakeVault;
 
+#[async_trait]
 impl Vault for FakeVault {
-    fn reveal(&self, credential: &str) -> Result<SecretString, VaultError> {
-        Ok(format!("value-of-{credential}").into())
+    async fn lease(&self, request: &LeaseRequest) -> Result<Lease, VaultError> {
+        Ok(Lease::lasting(format!("value-of-{}", request.credential)))
     }
 }
 
@@ -95,7 +97,11 @@ impl Fixture {
         let telemetry = Telemetry::create(&directory.path().join("host.jsonl"), identity).unwrap();
         let broker = Broker::new(
             policy,
-            Arc::new(FakeVault),
+            Leases::new(
+                Arc::new(FakeVault),
+                SecretScanner::new().unwrap(),
+                telemetry.clone(),
+            ),
             Arc::clone(&upstream) as Arc<dyn Upstream>,
             telemetry.clone(),
         );

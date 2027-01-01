@@ -62,6 +62,10 @@ impl Telemetry {
         }
     }
 
+    pub fn identity(&self) -> RunIdentity {
+        self.lock().identity.clone()
+    }
+
     pub fn is_healthy(&self) -> bool {
         self.lock().healthy
     }

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use anyhow::Context;
 use clap::Parser;
 use forkbox_core::identity::{OperatorId, TenantId};
-use forkbox_egress::{EnvVault, HttpsUpstream};
+use forkbox_egress::{HttpsUpstream, Keyring, Source};
 use forkbox_harness::{
     Backends, Briefing, ClaudePlanner, Config, GIT_CREDENTIAL, Planner, Publication, PublishTarget,
     RunPlan, RunReport, ScriptedPlanner, SkillLibrary, Verdict, Workflow, execute,
@@ -65,9 +65,9 @@ async fn run(options: RunOptions) -> anyhow::Result<RunReport> {
         config
             .credentials
             .entry(GIT_CREDENTIAL.into())
-            .or_insert_with(|| GIT_TOKEN_VARIABLE.into());
+            .or_insert_with(|| Source::Variable(GIT_TOKEN_VARIABLE.into()));
     }
-    let vault = EnvVault::load(&config.credentials)?;
+    let vault = Keyring::load(&config.credentials)?;
     let drivers = local_drivers(&config.isolation);
 
     let mut planner: Box<dyn Planner> = match &options.script {

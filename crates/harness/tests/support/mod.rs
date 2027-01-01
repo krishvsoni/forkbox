@@ -6,7 +6,8 @@ use forkbox_core::identity::SandboxId;
 use forkbox_core::isolation::IsolationTier;
 use forkbox_core::trust::Untrusted;
 use forkbox_egress::{
-    Upstream, UpstreamError, UpstreamRequest, UpstreamResponse, Vault, VaultError,
+    Lease, LeaseRequest, Upstream, UpstreamError, UpstreamRequest, UpstreamResponse, Vault,
+    VaultError,
 };
 use forkbox_protocol::control::{self, Call, CommandOutput, Hello, Outcome, RunCmd};
 use forkbox_protocol::egress::{Downbound, Grant, Upbound};
@@ -172,9 +173,10 @@ async fn egress_agent(mut stream: DuplexStream, driver: FakeDriver) {
 
 pub struct NoVault;
 
+#[async_trait]
 impl Vault for NoVault {
-    fn reveal(&self, credential: &str) -> Result<secrecy::SecretString, VaultError> {
-        Err(VaultError::Unknown(credential.to_owned()))
+    async fn lease(&self, request: &LeaseRequest) -> Result<Lease, VaultError> {
+        Err(VaultError::Unknown(request.credential.clone()))
     }
 }
 

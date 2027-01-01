@@ -69,6 +69,7 @@ impl Publisher<'_> {
         let policy = EgressPolicy {
             routes: vec![self.target.route()],
         };
+        let leases = Leases::new(self.vault, self.scanner.clone(), telemetry.clone());
         let mut session = Session {
             plan: self.plan,
             gate: PolicyGate::new(
@@ -81,7 +82,7 @@ impl Publisher<'_> {
                 .map_err(host)?,
             broker: Arc::new(Broker::new(
                 policy,
-                self.vault,
+                leases,
                 self.upstream,
                 telemetry.clone(),
             )),
