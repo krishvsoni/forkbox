@@ -17,6 +17,7 @@ pub enum Stage {
     Export,
     Destroy,
     Confirmed,
+    Publish,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -73,6 +74,10 @@ pub enum HostEvent {
     },
     ArtifactRejected {
         reason: String,
+    },
+    BranchPublished {
+        repository: String,
+        branch: String,
     },
     RunFailed {
         reason: String,

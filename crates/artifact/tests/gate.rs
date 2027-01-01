@@ -1,20 +1,32 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 use forkbox_artifact::{ArtifactGate, ArtifactPolicy, Deliverable, DiffError, Rejection};
+use forkbox_core::isolation::Trust;
 use forkbox_core::secrets::SecretScanner;
 use forkbox_core::trust::Untrusted;
+use forkbox_policy::{IsolationRequest, PatchPolicy};
+
+const SHIPPED: &str = include_str!("../../../harness/policies/patch.rego");
+
+fn patches() -> PatchPolicy {
+    PatchPolicy::parse("patch.rego", SHIPPED.into()).unwrap()
+}
+
+fn origin() -> IsolationRequest {
+    IsolationRequest {
+        tenant: "local".into(),
+        workflow: "patch".into(),
+        trust: Trust::Hostile,
+    }
+}
 
 fn review(patch: &str) -> Result<Vec<String>, Rejection> {
     let policy = ArtifactPolicy {
         max_bytes: 4096,
         max_files: 2,
-        protected: vec![
-            ".github/**".into(),
-            "**/.husky/**".into(),
-            "**/Makefile".into(),
-        ],
     };
-    let gate = ArtifactGate::new(policy, SecretScanner::new().unwrap()).unwrap();
+    let patches = patches();
+    let gate = ArtifactGate::new(policy, &patches, origin(), SecretScanner::new().unwrap());
     gate.review(
         Untrusted::new(patch.as_bytes().to_vec()),
         &Deliverable::Patch,
@@ -48,7 +60,10 @@ fn rejects_protected_paths_in_any_case() {
         "makefile",
     ] {
         let result = review(&edit(path, "new"));
-        assert_eq!(result, Err(Rejection::ProtectedPath(path.into())));
+        assert!(
+            matches!(&result, Err(Rejection::Protected { path: named, .. }) if named == path),
+            "{result:?}"
+        );
     }
 }
 
@@ -118,4 +133,17 @@ fn rejects_secrets_and_oversized_input() {
     assert_eq!(review(&"x".repeat(5000)), Err(Rejection::TooLarge));
     let many: String = ["a", "b", "c"].iter().map(|path| edit(path, "x")).collect();
     assert_eq!(review(&many), Err(Rejection::TooManyFiles));
+}
+
+#[test]
+fn a_policy_without_a_decision_rejects_the_patch() {
+    let silent = PatchPolicy::parse("patch.rego", "package forkbox.patch\n".into()).unwrap();
+    let limits = ArtifactPolicy {
+        max_bytes: 4096,
+        max_files: 2,
+    };
+    let gate = ArtifactGate::new(limits, &silent, origin(), SecretScanner::new().unwrap());
+    let patch = Untrusted::new(edit("src/a.js", "x").into_bytes());
+    let result = gate.review(patch, &Deliverable::Patch);
+    assert!(matches!(result, Err(Rejection::Policy(_))));
 }

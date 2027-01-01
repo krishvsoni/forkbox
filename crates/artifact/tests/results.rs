@@ -3,17 +3,31 @@
 use forkbox_artifact::{
     ArtifactGate, ArtifactPolicy, Deliverable, Rejection, ReportError, TableError, TableRules,
 };
+use forkbox_core::isolation::Trust;
 use forkbox_core::secrets::SecretScanner;
 use forkbox_core::trust::Untrusted;
+use forkbox_policy::{IsolationRequest, PatchPolicy};
+
+const SHIPPED: &str = include_str!("../../../harness/policies/patch.rego");
+
+fn patches() -> PatchPolicy {
+    PatchPolicy::parse("patch.rego", SHIPPED.into()).unwrap()
+}
+
+fn origin() -> IsolationRequest {
+    IsolationRequest {
+        tenant: "local".into(),
+        workflow: "patch".into(),
+        trust: Trust::Hostile,
+    }
+}
 
 fn review(kind: &Deliverable, text: &str) -> Result<(), Rejection> {
     let policy = ArtifactPolicy {
         max_bytes: 4096,
         max_files: 2,
-        protected: Vec::new(),
     };
-    ArtifactGate::new(policy, SecretScanner::new().unwrap())
-        .unwrap()
+    ArtifactGate::new(policy, &patches(), origin(), SecretScanner::new().unwrap())
         .review(Untrusted::new(text.as_bytes().to_vec()), kind)
         .map(|_| ())
 }

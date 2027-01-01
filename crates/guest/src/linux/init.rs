@@ -1,6 +1,7 @@
 use std::fs;
 use std::net::Shutdown;
 use std::os::fd::AsFd;
+use std::os::unix::fs::{MetadataExt, symlink};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -14,7 +15,7 @@ use forkbox_protocol::sandbox::{
     TMP_VARIABLE, WALL_VARIABLE,
 };
 use rustix::io::Errno;
-use rustix::mount::{MountFlags, mount};
+use rustix::mount::{MountFlags, mount, mount_bind, mount_move, mount_remount};
 use rustix::process::{Resource, Rlimit, WaitOptions, setrlimit, wait};
 use rustix::thread::set_no_new_privs;
 use vsock::{VMADDR_CID_ANY, VMADDR_CID_HOST, VsockListener, VsockStream};
@@ -24,6 +25,14 @@ use super::{GuestError, WORKSPACE, agent, container};
 const AGENT_USER: u32 = 10001;
 const CGROUP: &str = "/cgroup";
 const AGENT_CGROUP: &str = "/cgroup/agent";
+const TMP_INODES: u32 = 65536;
+const DEVICES: [&str; 5] = ["null", "zero", "full", "random", "urandom"];
+const DEVICE_LINKS: [(&str, &str); 4] = [
+    ("/proc/self/fd", "fd"),
+    ("/proc/self/fd/0", "stdin"),
+    ("/proc/self/fd/1", "stdout"),
+    ("/proc/self/fd/2", "stderr"),
+];
 const KERNEL_RESERVE_MIB: u64 = 256;
 const REAP_INTERVAL: Duration = Duration::from_millis(50);
 
@@ -61,22 +70,26 @@ fn prepare_machine(mode: &str) -> Result<(), GuestError> {
         "/proc",
         "proc",
         safe | MountFlags::NOEXEC,
-        "hidepid=0",
+        "subset=pid",
     )?;
     match attach("dev", "/dev", "devtmpfs", MountFlags::NOSUID, "mode=0755") {
         Ok(()) | Err(Errno::BUSY) => {}
         Err(error) => return Err(std::io::Error::from(error).into()),
     }
-    let tmp = format!("size={}m,mode=1777", number(TMP_VARIABLE)?);
-    attach("tmp", "/tmp", "tmpfs", safe | MountFlags::NOEXEC, &tmp)?;
     limit_resources()?;
     let disk = std::env::var(DISK_VARIABLE).map_err(|_| GuestError::Usage)?;
     if mode == EXPORT_MODE {
         let flags = safe | MountFlags::NOEXEC | MountFlags::RDONLY;
         attach(&disk, WORKSPACE, "ext4", flags, "")?;
-        return Ok(());
+        return hide_devices();
     }
     attach(&disk, WORKSPACE, "ext4", safe, "")?;
+    hide_devices()?;
+    let tmp = format!(
+        "size={}m,nr_inodes={TMP_INODES},mode=1777",
+        number(TMP_VARIABLE)?
+    );
+    attach("tmp", "/tmp", "tmpfs", safe | MountFlags::NOEXEC, &tmp)?;
     let loopback = Command::new("/sbin/ip")
         .args(["link", "set", "lo", "up"])
         .status()?;
@@ -86,7 +99,32 @@ fn prepare_machine(mode: &str) -> Result<(), GuestError> {
     Ok(())
 }
 
+fn hide_devices() -> Result<(), GuestError> {
+    let kept = Path::new("/tmp");
+    let flags = MountFlags::NOSUID | MountFlags::NOEXEC;
+    attach("dev", "/tmp", "tmpfs", flags, "size=64k,mode=0755")?;
+    for name in DEVICES {
+        let device = kept.join(name);
+        fs::File::create_new(&device)?;
+        mount_bind(Path::new("/dev").join(name), &device)?;
+    }
+    for (target, link) in DEVICE_LINKS {
+        symlink(target, kept.join(link))?;
+    }
+    mount_remount(kept, MountFlags::BIND | MountFlags::RDONLY | flags, c"")?;
+    Ok(mount_move(kept, "/dev")?)
+}
+
+fn user_for(role: &str) -> Result<u32, GuestError> {
+    if role != "export" {
+        return Ok(AGENT_USER);
+    }
+    let owner = fs::metadata(WORKSPACE)?.uid();
+    Ok(if owner == 0 { AGENT_USER } else { owner })
+}
+
 pub(super) fn enter(role: &str) -> Result<(), GuestError> {
+    let user = user_for(role)?;
     fs::write(format!("{AGENT_CGROUP}/cgroup.procs"), "0")?;
     clear_bounding_set()?;
     set_no_new_privs(true)?;
@@ -94,8 +132,8 @@ pub(super) fn enter(role: &str) -> Result<(), GuestError> {
         .arg(role)
         .env_clear()
         .current_dir("/")
-        .gid(AGENT_USER)
-        .uid(AGENT_USER)
+        .gid(user)
+        .uid(user)
         .exec();
     Err(error.into())
 }

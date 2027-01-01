@@ -110,10 +110,10 @@ pub(crate) async fn prepare(
             Wall::UserSpaceKernel | Wall::MicroVm => GUEST_USER,
         };
         format_workspace(layout, shape, owner).await?;
-        if wall == Wall::UserSpaceKernel {
-            let user = Some(layout.jail_user());
-            chown(layout.workspace(), user, user)?;
-        }
+    }
+    if wall == Wall::UserSpaceKernel {
+        let user = Some(layout.jail_user());
+        chown(layout.workspace(), user, user)?;
     }
     fs::create_dir_all(layout.jail_base())?;
     fs::set_permissions(layout.jail_base(), Permissions::from_mode(0o700))?;

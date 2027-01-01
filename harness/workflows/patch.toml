@@ -10,7 +10,7 @@ Commands: there is no shell. Each run_command starts one program from the reposi
 
 Phases: the install phase can download from the package mirror. seal_network ends it for good, and npm test works only after that. node and git work in both phases.
 
-Limits on the patch: text changes to regular files only. CI, hook, container, build and package.json files are protected, and one protected file rejects the whole patch.
+Limits on the patch: text changes to regular files only. CI, hook, editor, container, build, bundler config, dependency and lock files are protected, and one protected file rejects the whole patch.
 
 Work in this order and load a skill when you reach its step: triage before you change code, security-fix instead when the task names a vulnerability, error-handling when the change adds or alters a failure path, dependencies when packages must be installed, regression-test and repair to make the change, verify before you finish. Do not load skills you do not need.
 

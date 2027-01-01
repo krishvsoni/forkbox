@@ -5,6 +5,7 @@ use forkbox_core::telemetry::Telemetry;
 use forkbox_protocol::egress::{RESPONSE_BODY_LIMIT, Reply, Request};
 use url::Url;
 
+use crate::credential::Credential;
 use crate::route::{EgressPolicy, Refusal, Route};
 use crate::upstream::{Upstream, UpstreamRequest, UpstreamResponse};
 use crate::vault::Vault;
@@ -113,12 +114,20 @@ impl Broker {
         headers: Vec<(String, String)>,
         body: Vec<u8>,
     ) -> Result<UpstreamResponse, Denied> {
-        let credential = route
+        route
+            .admit(method, url, &body)
+            .map_err(|refusal| Denied::by_policy(url.as_str(), &refusal))?;
+        let secret = route
             .credential
             .as_deref()
             .map(|name| self.vault.reveal(name))
             .transpose()
             .map_err(|error| Denied::new(url, &error.to_string()))?;
+        let credential = secret.map(if route.git.is_some() {
+            Credential::GitToken
+        } else {
+            Credential::Bearer
+        });
         let response = self
             .upstream
             .send(UpstreamRequest {

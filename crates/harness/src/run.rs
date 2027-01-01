@@ -1,3 +1,5 @@
+mod publish;
+
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -11,7 +13,7 @@ use forkbox_core::isolation::{IsolationTier, Trust};
 use forkbox_core::secrets::SecretScanner;
 use forkbox_core::telemetry::Telemetry;
 use forkbox_egress::{Broker, EgressError, EgressSession, Upstream, Vault};
-use forkbox_policy::{IsolationDenial, IsolationPolicy, IsolationRequest, PolicyGate};
+use forkbox_policy::{IsolationDenial, IsolationPolicy, IsolationRequest, PatchPolicy, PolicyGate};
 use forkbox_sandbox::{ChannelKind, Exported, IsolationDriver, Sandbox, SandboxError};
 use thiserror::Error;
 use tokio::time::timeout;
@@ -23,6 +25,10 @@ use crate::placement::{NoPlacement, place};
 use crate::planner::Planner;
 use crate::skills::SkillLibrary;
 use crate::source::{PackedSource, SourceError, pack};
+use crate::target::PublishTarget;
+use publish::Publisher;
+
+pub use publish::Publication;
 
 #[derive(Debug, Error)]
 pub enum RunError {
@@ -58,7 +64,9 @@ pub struct RunPlan {
     pub trust: Trust,
     pub source: PathBuf,
     pub isolation: IsolationPolicy,
+    pub patches: PatchPolicy,
     pub output_root: PathBuf,
+    pub publish: Option<PublishTarget>,
 }
 
 pub struct Backends<'a> {
@@ -90,6 +98,7 @@ pub struct RunReport {
     pub summary: String,
     pub verification: Vec<Verification>,
     pub verdict: Verdict,
+    pub publication: Option<Publication>,
 }
 
 struct Session<'a> {
@@ -112,16 +121,21 @@ pub async fn execute(
     backends: Backends<'_>,
     interrupt: impl Future<Output = ()>,
 ) -> Result<RunReport, RunError> {
-    let isolation = plan.isolation.decide(&IsolationRequest {
+    let request = IsolationRequest {
         tenant: plan.tenant.as_str().to_owned(),
         workflow: plan.workflow.name.clone(),
         trust: plan.trust,
-    })?;
+    };
+    let isolation = plan.isolation.decide(&request)?;
     let driver = place(&backends.drivers, isolation.required_tier).await?;
     let host = |error: String| RunError::Host(error);
     let scanner = SecretScanner::new().map_err(|error| host(error.to_string()))?;
-    let artifacts = ArtifactGate::new(plan.config.artifact.clone(), scanner.clone())
-        .map_err(|error| host(error.to_string()))?;
+    let artifacts = ArtifactGate::new(
+        plan.config.artifact.clone(),
+        &plan.patches,
+        request,
+        scanner.clone(),
+    );
     let source = pack(&plan.source, &plan.config.source)?;
 
     let identity = RunIdentity::new(plan.tenant.clone());
@@ -144,13 +158,13 @@ pub async fn execute(
             plan.workflow.command_policy(&plan.config.commands),
             plan.skills.loadable(),
         ),
-        scanner,
+        scanner: scanner.clone(),
         telemetry: telemetry.clone(),
         guest_log,
         broker: Arc::new(Broker::new(
             plan.config.egress.clone(),
-            backends.vault,
-            backends.upstream,
+            Arc::clone(&backends.vault),
+            Arc::clone(&backends.upstream),
             telemetry.clone(),
         )),
         link: None,
@@ -162,12 +176,13 @@ pub async fn execute(
         .await;
     let mut sandbox = launched.inspect_err(|error| fail(&telemetry, &error.to_string()))?;
 
+    tokio::pin!(interrupt);
     let deadline = Duration::from_secs(plan.config.agent.deadline_secs);
     let driven = tokio::select! {
         outcome = timeout(deadline, session.drive(sandbox.as_ref(), source, backends.planner)) => {
             outcome.unwrap_or(Err(RunError::Deadline))
         }
-        () = interrupt => Err(RunError::Interrupted),
+        () = &mut interrupt => Err(RunError::Interrupted),
     };
     if let Err(error) = &driven {
         fail(&telemetry, &error.to_string());
@@ -191,14 +206,29 @@ pub async fn execute(
         &telemetry,
     )?;
     telemetry.record(HostEvent::RunFinished);
-    Ok(RunReport {
-        run: identity.run,
+    let mut report = RunReport {
+        run: identity.run.clone(),
         tier: driver.tier(),
-        directory,
+        directory: directory.clone(),
         summary: outcome.summary,
         verification: outcome.verification,
         verdict,
-    })
+        publication: None,
+    };
+    if let Some(target) = &plan.publish {
+        let publisher = Publisher {
+            plan,
+            target,
+            driver,
+            vault: backends.vault,
+            upstream: backends.upstream,
+            scanner,
+            identity,
+            directory,
+        };
+        report.publication = Some(publisher.publish(&report, interrupt).await?);
+    }
+    Ok(report)
 }
 
 impl Session<'_> {
@@ -263,7 +293,7 @@ impl Session<'_> {
     async fn teardown(
         &mut self,
         sandbox: &mut dyn Sandbox,
-        artifacts: Option<&ArtifactGate>,
+        artifacts: Option<&ArtifactGate<'_>>,
     ) -> Result<Exported, SandboxError> {
         let telemetry = self.telemetry.clone();
         enter(&telemetry, Stage::Stop);
@@ -329,7 +359,7 @@ async fn connect(
 
 fn judge(
     exported: Exported,
-    artifacts: &ArtifactGate,
+    artifacts: &ArtifactGate<'_>,
     kind: &Deliverable,
     directory: &std::path::Path,
     telemetry: &Telemetry,

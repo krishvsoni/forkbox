@@ -31,8 +31,9 @@ pub(crate) async fn run(
         remove_abandoned(layout, age)?;
         Cgroup::remove_abandoned(age);
     }
-    prepare(layout, wall, role, shape).await?;
-    let mut machine = spawn()?;
+    let used = wall.for_role(layout, role)?;
+    prepare(layout, used, role, shape).await?;
+    let mut machine = spawn(wall, used)?;
     let result = async {
         wait_until_ready(layout, role, &mut machine).await?;
         println!("{HELPER_READY}");
@@ -80,10 +81,13 @@ pub(crate) async fn destroy(layout: &Layout) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn spawn() -> anyhow::Result<Child> {
+fn spawn(asked: Wall, used: Wall) -> anyhow::Result<Child> {
+    let (asked, used) = (asked.name(), used.name());
     let arguments = std::env::args_os().skip(1).map(|argument| {
         if argument == "run" {
             MACHINE.into()
+        } else if argument == asked {
+            used.into()
         } else {
             argument
         }

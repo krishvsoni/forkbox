@@ -74,20 +74,6 @@ phases = ["install", "test"]
 [artifact]
 max_bytes = 1048576
 max_files = 50
-protected = [
-    ".github/**",
-    ".gitlab-ci.yml",
-    ".circleci/**",
-    "azure-pipelines.yml",
-    "**/Jenkinsfile",
-    "**/.husky/**",
-    "**/.git*",
-    "**/.npmrc",
-    "**/package.json",
-    "**/Makefile",
-    "**/Dockerfile*",
-    "**/build.rs",
-]
 
 [[egress.routes]]
 host = "registry.npmjs.org"

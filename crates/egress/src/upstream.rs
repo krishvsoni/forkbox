@@ -7,11 +7,12 @@ use async_trait::async_trait;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Client, Method, redirect};
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::ExposeSecret;
 use thiserror::Error;
 use url::Url;
 
 use crate::address::is_public;
+use crate::credential::Credential;
 
 const CONNECT_DEADLINE: Duration = Duration::from_secs(10);
 const REQUEST_DEADLINE: Duration = Duration::from_secs(60);
@@ -32,7 +33,7 @@ pub struct UpstreamRequest {
     pub method: String,
     pub url: Url,
     pub headers: Vec<(String, String)>,
-    pub credential: Option<SecretString>,
+    pub credential: Option<Credential>,
     pub body: Vec<u8>,
     pub response_limit: usize,
 }
@@ -113,7 +114,7 @@ fn header_map(request: &UpstreamRequest) -> Result<HeaderMap, UpstreamError> {
         headers.append(name, value);
     }
     if let Some(credential) = &request.credential {
-        let mut value = HeaderValue::from_str(&format!("Bearer {}", credential.expose_secret()))
+        let mut value = HeaderValue::from_str(credential.authorization().expose_secret())
             .map_err(|_| UpstreamError::InvalidRequest)?;
         value.set_sensitive(true);
         headers.insert(AUTHORIZATION, value);

@@ -69,7 +69,7 @@ On Windows, add `--test-threads=1` to the last command. WSL can hang for 30 seco
 
 | Folder | Holds |
 | --- | --- |
-| `harness/policies` | Limits, command allowlist, allowed hosts, protected files, and the OPA policy for isolation |
+| `harness/policies` | Limits, command allowlist, allowed hosts, and the OPA policies: `isolation.rego` picks the sandbox, `patch.rego` blocks files in a patch |
 | `harness/workflows` | The brief, and the fixed commands before and after the agent |
 | `harness/skills` | [Skills](skills.md) |
 
@@ -86,6 +86,25 @@ path_prefix = "/npm"
 credential = "cred_pkg_ro"
 ```
 
+## Publish a branch
+
+forkbox can push an accepted patch to a new branch, ready for a pull request:
+
+```sh
+export FORKBOX_GIT_TOKEN=...
+forkbox run --source ./repo --task "Fix the rounding bug in toCents" \
+  --publish https://github.com/team/repo --branch fix/rounding
+```
+
+It happens only after the patch passed the gate and every check. The agent's sandbox is destroyed first. A second, clean sandbox fetches `--base` (`main` by default), applies the patch and pushes it. The token stays on your machine, and the proxy adds it as a request leaves. The proxy reads each push and lets it do one thing: create that one branch. It refuses changes to existing branches, deletions, tags and push options.
+
+- Use a token limited to one repository, with read and write access to its contents and nothing else. Give it a short expiry. forkbox does not issue short-lived tokens yet.
+- **A new branch can start your CI.** If your workflows run on every push and hold secrets, the unreviewed patch runs next to them. Limit those workflows to `main` or require approval.
+- The patch must apply to the remote base branch. Files checked out with Windows line endings may not.
+- A fetched copy of the repository can be up to 32 MB, and a push up to 1 MB.
+
+`patch.rego` blocks patches to CI, build, dependency and hook files. It sees the tenant, the workflow, the trust level and the changed paths, so a team can relax or tighten it. If it gives no answer, the patch is rejected.
+
 `isolation.rego` decides how strong the sandbox must be, from the tenant, the workflow and `--trust`. See [isolation tiers](isolation.md). The command line acts as the tenant `local`. A hosted service must call `forkbox_harness::execute` with the tenant it authenticated.
 
 ## Results
@@ -96,6 +115,7 @@ Each run writes `runs/<run_id>/`:
 | --- | --- |
 | `host.jsonl` | Host decisions, in order. The evidence |
 | `guest.untrusted.jsonl` | What the sandbox printed. A debugging aid |
+| `publish.host.jsonl`, `publish.guest.untrusted.jsonl` | The same two logs for the publishing sandbox, if you used `--publish` |
 | `patch.untrusted.diff`, `report.untrusted.md` or `table.untrusted.csv` | The result, present only if it passed the artifact gate |
 
-Exit codes: `0` result accepted and checks passed, `2` run finished but the result was rejected or a check failed, `1` the run failed.
+Exit codes: `0` result accepted, checks passed and the branch pushed if you asked for one, `2` run finished but one of those did not happen, `1` the run failed.

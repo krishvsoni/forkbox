@@ -1,7 +1,8 @@
 use forkbox_core::isolation::{IsolationTier, Trust};
-use regorus::Engine;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+
+use crate::rego::Rule;
 
 const DECISION: &str = "data.forkbox.isolation.decision";
 
@@ -28,33 +29,19 @@ pub enum IsolationDenial {
 }
 
 pub struct IsolationPolicy {
-    engine: Engine,
+    rule: Rule,
 }
 
 impl IsolationPolicy {
     pub fn parse(name: &str, rego: String) -> Result<Self, IsolationDenial> {
-        let mut engine = Engine::new();
-        engine.set_strict_builtin_errors(true);
-        engine
-            .add_policy(name.to_owned(), rego)
-            .map_err(|error| IsolationDenial::InvalidPolicy(error.to_string()))?;
-        Ok(Self { engine })
+        Rule::parse(name, rego, DECISION)
+            .map(|rule| Self { rule })
+            .map_err(IsolationDenial::InvalidPolicy)
     }
 
     pub fn decide(&self, request: &IsolationRequest) -> Result<IsolationDecision, IsolationDenial> {
-        self.evaluate(request).map_err(IsolationDenial::NoDecision)
-    }
-
-    fn evaluate(&self, request: &IsolationRequest) -> Result<IsolationDecision, String> {
-        let input = serde_json::to_string(request).map_err(|error| error.to_string())?;
-        let mut engine = self.engine.clone();
-        engine
-            .set_input_json(&input)
-            .map_err(|error| error.to_string())?;
-        let value = engine
-            .eval_rule(DECISION.to_owned())
-            .map_err(|error| error.to_string())?;
-        let json = value.to_json_str().map_err(|error| error.to_string())?;
-        serde_json::from_str(&json).map_err(|error| error.to_string())
+        self.rule
+            .evaluate(request)
+            .map_err(IsolationDenial::NoDecision)
     }
 }

@@ -8,10 +8,10 @@ use std::sync::Arc;
 use forkbox_core::identity::TenantId;
 use forkbox_core::isolation::{IsolationTier, Trust};
 use forkbox_harness::{
-    Backends, Config, RunError, RunPlan, RunReport, ScriptedPlanner, SkillLibrary, Verdict,
-    Workflow, execute,
+    Backends, Config, Publication, PublishTarget, RunError, RunPlan, RunReport, ScriptedPlanner,
+    SkillLibrary, Verdict, Workflow, execute,
 };
-use forkbox_policy::IsolationPolicy;
+use forkbox_policy::{IsolationPolicy, PatchPolicy};
 use forkbox_protocol::control::CommandOutput;
 use support::{FakeDriver, NoUpstream, NoVault, harness_root};
 
@@ -23,6 +23,7 @@ struct Lab {
     driver: FakeDriver,
     others: Vec<FakeDriver>,
     trust: Trust,
+    publish: Option<PublishTarget>,
 }
 
 impl Lab {
@@ -35,6 +36,7 @@ impl Lab {
             driver: FakeDriver::new(artifact),
             others: Vec::new(),
             trust: Trust::Hostile,
+            publish: None,
         }
     }
 
@@ -60,7 +62,13 @@ impl Lab {
                 std::fs::read_to_string(root.join("policies/isolation.rego")).unwrap(),
             )
             .unwrap(),
+            patches: PatchPolicy::parse(
+                "patch.rego",
+                std::fs::read_to_string(root.join("policies/patch.rego")).unwrap(),
+            )
+            .unwrap(),
             output_root: self.directory.path().join("runs"),
+            publish: self.publish.clone(),
         };
         let mut planner = ScriptedPlanner::parse(script).unwrap();
         let backends = Backends {
@@ -276,4 +284,70 @@ async fn guest_output_is_scrubbed_and_kept_out_of_host_telemetry() {
     let guest = lab.record("guest.untrusted.jsonl");
     assert!(guest.contains("guest-marker [redacted:aws_access_key]"));
     assert!(!lab.record("host.jsonl").contains("guest-marker"));
+}
+
+fn publishing(artifact: &str) -> Lab {
+    let mut lab = Lab::new(artifact);
+    let target = PublishTarget::parse("https://git.example.com/team/sdk", "main", "fix/cents");
+    lab.publish = Some(target.unwrap());
+    lab
+}
+
+#[tokio::test]
+async fn an_accepted_patch_is_pushed_from_a_second_sandbox() {
+    let lab = publishing(PATCH);
+    let report = lab.run("[]").await.unwrap();
+    assert!(matches!(
+        report.publication,
+        Some(Publication::Pushed { .. })
+    ));
+    assert_eq!(
+        lab.tail(),
+        [
+            "launch", "import", "stop", "export", "destroy", "launch", "import", "stop", "destroy"
+        ]
+    );
+    let calls = lab.driver.calls();
+    let first_end = calls.iter().position(|call| call == "destroy").unwrap();
+    let pushes: Vec<usize> = (0..calls.len())
+        .filter(|index| calls[*index].starts_with("run git push"))
+        .collect();
+    assert!(pushes.len() == 1 && pushes[0] > first_end, "{calls:?}");
+    assert!(calls[pushes[0]].ends_with("HEAD:refs/heads/fix/cents"));
+}
+
+#[tokio::test]
+async fn a_rejected_patch_or_a_failed_check_is_never_published() {
+    let lab = publishing(&PATCH.replace("src/a.js", ".github/workflows/ci.yml"));
+    let report = lab.run("[]").await.unwrap();
+    assert!(matches!(
+        report.publication,
+        Some(Publication::Skipped { .. })
+    ));
+
+    let mut failing = publishing(PATCH);
+    failing.driver.respond = |command| {
+        Some(CommandOutput {
+            exit_code: Some(i32::from(command.program == "npm")),
+            ..CommandOutput::default()
+        })
+    };
+    let report = failing.run("[]").await.unwrap();
+    assert!(matches!(
+        report.publication,
+        Some(Publication::Skipped { .. })
+    ));
+    for lab in [lab, failing] {
+        let launches = lab.driver.calls();
+        assert_eq!(launches.iter().filter(|call| *call == "launch").count(), 1);
+    }
+}
+
+#[tokio::test]
+async fn the_agent_can_never_push() {
+    let lab = publishing(PATCH);
+    let script = r#"[[{"action":"run_command","program":"git","args":["push"]}]]"#;
+    lab.run(script).await.unwrap();
+    assert!(!lab.driver.calls().contains(&"run git push".to_owned()));
+    assert!(lab.record("host.jsonl").contains("action_denied"));
 }

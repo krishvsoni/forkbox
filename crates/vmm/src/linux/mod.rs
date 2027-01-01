@@ -15,6 +15,9 @@ use std::process::{Child, ExitCode, Stdio};
 
 use anyhow::Context;
 use clap::{Parser, Subcommand, ValueEnum};
+use forkbox_protocol::sandbox::{
+    CONTAINER_WALL, MICRO_VM_WALL, PROCESS_WALL, USER_SPACE_KERNEL_WALL,
+};
 use rustix::thread::UnshareFlags;
 
 use layout::Layout;
@@ -47,6 +50,30 @@ pub(crate) enum Wall {
     Container,
     UserSpaceKernel,
     MicroVm,
+}
+
+impl Wall {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Process => PROCESS_WALL,
+            Self::Container => CONTAINER_WALL,
+            Self::UserSpaceKernel => USER_SPACE_KERNEL_WALL,
+            Self::MicroVm => MICRO_VM_WALL,
+        }
+    }
+
+    pub(crate) fn for_role(self, layout: &Layout, role: Role) -> anyhow::Result<Self> {
+        let shares_host_kernel = matches!(self, Self::Process | Self::Container);
+        if role == Role::Sandbox || !shares_host_kernel {
+            return Ok(self);
+        }
+        if machine::check(layout).is_ok() {
+            return Ok(Self::MicroVm);
+        }
+        user_kernel::check(layout)
+            .context("no helper machine can read the result disk")
+            .map(|()| Self::UserSpaceKernel)
+    }
 }
 
 #[derive(Subcommand)]
@@ -100,7 +127,10 @@ fn dispatch(cli: Cli) -> anyhow::Result<()> {
     if let Command::Check { wall } = cli.command {
         let layout = Layout::new(cli.root, String::new());
         return match wall {
-            Wall::Process | Wall::Container => container::check(&layout, wall),
+            Wall::Process | Wall::Container => {
+                wall.for_role(&layout, Role::Export)?;
+                container::check(&layout, wall)
+            }
             Wall::UserSpaceKernel => user_kernel::check(&layout),
             Wall::MicroVm => machine::check(&layout),
         };

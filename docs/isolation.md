@@ -38,6 +38,8 @@ Built in, with no Docker or other runtime. It starts a process with:
 - an allowlist of system calls, which leaves out namespaces, mounts, BPF, io_uring, keyrings and tracing
 - hard limits on CPU, memory, processes, files and disk
 
+The result disk is never mounted by your kernel. After the sandbox stops, a throwaway helper machine reads it: a microVM, or the user-space kernel where KVM is missing. The process tier does the same. If neither works, these tiers are not offered.
+
 The command policy, egress broker, vault and patch gate are the same for every tier and sit outside the wall.
 
 A container still shares your kernel. One kernel bug that the filter does not hide is enough to escape. That is why it is only used for code you vouch for, and why the policy allows it only to the local operator, never to another tenant.
@@ -60,7 +62,7 @@ The price is speed. In a quick test, starting programs took about 3 to 16 times 
 
 ## Who enforces what
 
-The same attacks run against every tier in `crates/cli/tests/limits.rs`.
+The same attacks run against every tier in `crates/cli/tests/limits.rs` and `crates/cli/tests/files.rs`.
 
 | Attack | Stopped by | Where |
 | --- | --- | --- |
@@ -71,6 +73,9 @@ The same attacks run against every tier in `crates/cli/tests/limits.rs`.
 | Processor hogging | `cpu.max` | Host |
 | Open file flood | `RLIMIT_NOFILE` | Inside |
 | A command that hangs | A deadline per command. The guest kills the command and everything it started, even detached. If the guest does not answer, the host ends the run | Inside and on the host |
+| Disk or file flood | A fixed-size disk with about 10,000 files, and a capped `/tmp` that cannot run programs | Inside |
+| Links, pipes, devices and oversized results | Read after the stop, in a helper machine, with `openat2` confined to the workspace | Helper machine and host |
+| Zip-slip in the imported archive | The importer accepts only plain files and folders with plain relative paths | Inside |
 | Forged or malformed calls | Three methods, a strict schema, a size limit and a session check | Both ends |
 
 On the process tier, programs on your machine may still be setuid. `no_new_privs` makes that bit useless.

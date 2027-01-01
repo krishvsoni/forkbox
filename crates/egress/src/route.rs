@@ -3,6 +3,8 @@ use serde::Deserialize;
 use thiserror::Error;
 use url::{Host, Url};
 
+use crate::git::{GitRefusal, GitScope};
+
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum Refusal {
     #[error("CONNECT tunnels are not allowed")]
@@ -15,6 +17,8 @@ pub enum Refusal {
     Traversal,
     #[error("destination is not on the allowlist")]
     NotAllowlisted,
+    #[error("{0}")]
+    Git(#[from] GitRefusal),
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -25,6 +29,8 @@ pub struct Route {
     pub path_prefix: String,
     #[serde(default)]
     pub credential: Option<String>,
+    #[serde(default)]
+    pub git: Option<GitScope>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -32,6 +38,15 @@ pub struct Route {
 pub struct EgressPolicy {
     #[serde(default)]
     pub routes: Vec<Route>,
+}
+
+impl Route {
+    pub(crate) fn admit(&self, method: &str, url: &Url, body: &[u8]) -> Result<(), Refusal> {
+        match &self.git {
+            Some(scope) => Ok(scope.check(method, url, &self.path_prefix, body)?),
+            None => Ok(()),
+        }
+    }
 }
 
 impl EgressPolicy {
@@ -98,6 +113,7 @@ mod tests {
                 methods: vec!["GET".into()],
                 path_prefix: "/acme/repo.git".into(),
                 credential: None,
+                git: None,
             }],
         }
     }
