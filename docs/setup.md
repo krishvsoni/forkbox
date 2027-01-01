@@ -61,7 +61,7 @@ cargo test --workspace
 cargo test -p forkbox-cli -- --ignored
 ```
 
-The engine only builds on Linux, so run its own tests there with `cargo test -p forkbox-hypervisor -p forkbox-vmm`. The last command above runs the hostile example on all four tiers and every use case, and asserts that each attack is blocked.
+The engine only builds on Linux, so run its own tests there with `cargo test -p forkbox-hypervisor -p forkbox-vmm`. The last command above runs the hostile example and the limit attacks on all four tiers, and every use case, and asserts that each attack is blocked.
 
 On Windows, add `--test-threads=1` to the last command. WSL can hang for 30 seconds when several programs start in it at the same moment from a new terminal.
 
